@@ -4,14 +4,97 @@ import { getCurrentMenu } from '@/api/menu'
 
 const _import = require('@/router/_import_' + process.env.NODE_ENV)
 
-// 组件缺失时绝不能降级到登录页：URL 已变成目标页，但渲染的仍是登录组件，
-// 表现就是"登录成功后地址变了、页面没变、随后又回到 /login"。用中性占位组件暴露问题。
-const MissingView = {
-  name: 'MenuMissingView',
+// 组件地址错误时保留 Layout，内容区只渲染无按钮 404。
+const MenuNotFound = {
+  name: 'MenuRouteNotFound',
   render(h) {
     return h('div', {
-      style: { padding: '24px', color: '#e74c3c', lineHeight: '24px' }
-    }, `动态菜单组件不存在，请检查后端 url 与本地组件路径：${this.$route && this.$route.fullPath}`)
+      class: 'menu-route-not-found',
+      style: {
+        minHeight: 'calc(100vh - 110px)',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        boxSizing: 'border-box',
+        background: '#f5f7fa',
+        color: '#606266'
+      }
+    }, [
+      h('div', {
+        style: {
+          fontSize: '140px',
+          fontWeight: '700',
+          lineHeight: '1',
+          letterSpacing: '6px',
+          color: '#c0c4cc'
+        }
+      }, '404'),
+      h('div', {
+        style: {
+          marginTop: '20px',
+          fontSize: '16px',
+          color: '#909399'
+        }
+      }, '抱歉！你访问的页面不存在或已被删除 :(')
+    ])
+  }
+}
+
+// 兼容同步 require 与异步 import，加载/渲染失败降级 404。
+function createSafeView(candidates, path, fullPath) {
+  return {
+    name: 'MenuSafeView',
+    data() {
+      return { loading: true }
+    },
+    created() {
+      this.load()
+    },
+    methods: {
+      async load() {
+        let lastError = null
+        for (let i = 0; i < candidates.length; i += 1) {
+          try {
+            const imported = _import(candidates[i])
+            if (!imported) continue
+            const resolved = await (typeof imported === 'function' ? imported() : imported)
+            const view = resolved && resolved.default ? resolved.default : resolved
+            if (!view) throw new Error('组件模块为空')
+            this.resolvedView = view
+            this.loading = false
+            return
+          } catch (error) {
+            lastError = error
+          }
+        }
+        console.warn(`[menu] 组件加载失败，已降级到 404: ${path} -> ${fullPath || ''}`, lastError)
+        this.resolvedView = MenuNotFound
+        this.loading = false
+      }
+    },
+    errorCaptured(error) {
+      if (this.resolvedView === MenuNotFound) return false
+      console.warn(`[menu] 组件渲染失败，已降级到 404: ${path} -> ${fullPath || ''}`, error)
+      this.resolvedView = MenuNotFound
+      this.loading = false
+      return false
+    },
+    render(h) {
+      if (this.loading) {
+        return h('div', {
+          style: {
+            minHeight: 'calc(100vh - 110px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: '14px',
+            color: '#909399'
+          }
+        }, '页面加载中...')
+      }
+      return h(this.resolvedView)
+    }
   }
 }
 
@@ -28,25 +111,16 @@ function normalizeViewPath(url) {
 
 function resolveViewComponent(url, fullPath) {
   const path = normalizeViewPath(url)
-  if (!path || path.split('/').some(segment => segment === '..')) return MissingView
-  // 单个菜单的 url 指向不存在的组件时不能中断整棵动态路由：降级到占位组件，
-  // 其余菜单照常注册（webpack require.context 找不到模块会抛 Cannot find module）
-  // 兼容后端把目录型组件写成 assets/xxx，实际文件是 assets/xxx/index.vue
-  const candidates = [path, path.replace(/\/+$/, '') + '/index']
-  for (let i = 0; i < candidates.length; i += 1) {
-    try {
-      const component = _import(candidates[i])
-      if (component) return component
-    } catch (error) {
-      // 继续尝试下一个候选路径
-    }
+  if (!path || path.split('/').some(segment => segment === '..')) {
+    console.warn(`[menu] 组件地址为空或非法，已降级到 404: ${url || ''} -> ${fullPath || ''}`)
+    return MenuNotFound
   }
-  console.warn(`[menu] 组件不存在，已降级到占位页: ${path} -> ${fullPath || ''}`)
-  return MissingView
+  // 兼容目录型组件写成 xxx，实际文件是 xxx/index。
+  const candidates = [path, path.replace(/\/+$/, '') + '/index']
+  return createSafeView(candidates, path, fullPath)
 }
 
-// 路径只做规范化，不对任何业务页面做重写：后端 menuCode 原样就是路由 path，
-// 多级路径的父级目录由 buildMenuRoutes 自动补出来，不需要静态父路由存在。
+// menuCode 原样作为路由 path，父级目录由 buildMenuRoutes 补齐。
 function normalizeRoutePath(menuCode) {
   const code = String(menuCode || '').trim().replace(/\\/g, '/')
   if (!code || /^(https?:)?\/\//.test(code)) return ''
@@ -59,7 +133,6 @@ function pathTail(fullPath) {
   return segments[segments.length - 1] || ''
 }
 
-// 路由 name 一律从路径末段推导，不为具体业务页面维护映射表
 function routeName(node, fullPath) {
   const code = String(node.menuCode || '').trim()
   const source = pathTail(code || fullPath) || node.code || node.id || fullPath || 'Menu'
@@ -67,8 +140,7 @@ function routeName(node, fullPath) {
   return name || 'Menu'
 }
 
-// 页面菜单补 meta.cache：cacheFlag 0 为 true，其余（含 1 / 缺失）为 false
-// 与 api/menu.js 的 withMenuMeta 保持一致；不修改接口返回的原始树
+// cacheFlag 0 映射为 meta.cache=true，不修改原始菜单树。
 function withCacheMeta(list) {
   return (Array.isArray(list) ? list : []).map(node => {
     if (!node) return node
@@ -86,7 +158,6 @@ function withCacheMeta(list) {
 
 function routeMeta(node) {
   const meta = Object.assign({}, node.meta || {})
-  // cacheFlag: 0=缓存，其余值不缓存；meta.cache 为正向标记，true 表示需要缓存
   const flag = node.cacheFlag
   const cacheEnabled = typeof meta.cache === 'boolean'
     ? meta.cache
@@ -131,8 +202,7 @@ function buildMenuRoutes(menus) {
           url: String(node.url || '').trim(),
           parentPath: parentPathOf(fullPath)
         }
-        // 同一路径被目录和页面节点重复下发时，保留有 url 的页面节点，
-        // 避免重复注册同名子路由
+        // 同一路径保留有 url 的页面节点，避免重复注册。
         const existing = recordMap[fullPath]
         if (!existing || (!existing.url && record.url)) {
           if (existing) records.splice(records.indexOf(existing), 1)
@@ -155,8 +225,7 @@ function buildMenuRoutes(menus) {
       if (!existing.isGroup) {
         const old = existing.route
         const parentEntry = ensureGroup(parentPathOf(fullPath))
-        // group 若挂在父级 children 下必须用相对路径，否则 vue-router 报
-        // "Non-nested routes must include a leading slash character"
+        // 父级 children 必须用相对路径。
         const group = {
           path: relativePathOf(fullPath, parentEntry ? parentEntry.fullPath : ''),
           component: Layout,
@@ -236,7 +305,6 @@ function buildMenuRoutes(menus) {
     }
   })
 
-  // 父级目录 redirect 只指向接口真实下发的第一个子页面，不预设任何业务首页路径
   Object.keys(registry).forEach(fullPath => {
     const entry = registry[fullPath]
     if (!entry || !entry.isGroup || !entry.route) return
@@ -253,7 +321,7 @@ function buildMenuRoutes(menus) {
   return topRoutes
 }
 
-// 从本次生成的路由里收集真实路径，用于注册后自检；不写死任何业务路径
+// 收集动态页面路径，不写死业务路径。
 function collectRoutePaths(routes) {
   const paths = []
   const walk = (list, prefix) => {
@@ -293,12 +361,39 @@ function addMenuRoutes(routes) {
   return paths
 }
 
-// resetRouter 在目标项目可能没有导出，动态 require 避免迁移后整包编译失败
+let notFoundRouteAdded = false
+
+// 兜底路由挂在 Layout 下，且必须在动态路由之后注册。
+function addNotFoundRoute() {
+  if (notFoundRouteAdded) return
+  const probe = router.match('/__menu_not_found__')
+  if ((probe.matched || []).some(route => route.name === 'MenuRouteNotFound')) {
+    notFoundRouteAdded = true
+    return
+  }
+  const fallback = {
+    path: '/',
+    component: Layout,
+    hidden: true,
+    children: [{
+      path: '*',
+      name: 'MenuRouteNotFound',
+      component: MenuNotFound,
+      meta: { title: '404', hidden: true }
+    }]
+  }
+  if (typeof router.addRoute === 'function') router.addRoute(fallback)
+  else router.addRoutes([fallback])
+  notFoundRouteAdded = true
+}
+
+// resetRouter 可能不存在，动态 require 避免迁移后编译失败。
 function resetRouterMatcher() {
   try {
     const routerModule = require('@/router')
     if (routerModule && typeof routerModule.resetRouter === 'function') {
       routerModule.resetRouter()
+      notFoundRouteAdded = false
       return true
     }
   } catch (error) {
@@ -307,14 +402,13 @@ function resetRouterMatcher() {
   return false
 }
 
-// 登录 bootstrap 可能被并发导航重复触发，这里做单例，避免边清 matcher 边 addRoute
+// 并发导航只触发一次菜单重建。
 let buildingPromise = null
 
 const state = {
   menus: [],
   loaded: false,
   routesAdded: false,
-  // 本次动态注册出来的真实路径，守卫用它校验首页目标是否可达
   pagePaths: []
 }
 
@@ -343,7 +437,7 @@ const actions = {
   async fetchCurrentMenu({ commit, state: menuState }, options) {
     const opt = options || {}
     console.log('[menu] fetchCurrentMenu start', opt)
-    // 只有「菜单已拉且路由已注册」才可复用；上次空菜单导致未注册时必须重试
+    // 已注册时直接复用，未注册时允许重试。
     if (menuState.loaded && menuState.routesAdded && !opt.force) {
       console.log('[menu] fetchCurrentMenu skip: loaded')
       return menuState.menus
@@ -360,8 +454,7 @@ const actions = {
         redirect: route.redirect,
         children: (route.children || []).map(child => ({ path: child.path, name: child.name }))
       })))
-      // 只有真正 addRoute 成功才置位。接口空数据 / 组件全部缺失时保持 false，
-      // 下次导航会重新拉取并补注册，不会一次失败就永久锁死动态路由
+      // 仅有真实页面路径时置位，失败留待重试。
       const pagePaths = addMenuRoutes(routes)
       if (pagePaths.length) {
         commit('SET_ROUTES_ADDED', true)
@@ -370,19 +463,19 @@ const actions = {
         console.warn('[menu] 未生成任何动态路由，保持未注册状态以便下次重试')
       }
     }
+    // catch-all 必须最后注册。
+    addNotFoundRoute()
     return menuState.menus
   },
 
-  // 登录时一次性完成「清 matcher → 清状态 → 拉菜单 → 注册路由」。
-  // 以前守卫里 resetRouter 与 resetCurrentMenu 是两个独立 dispatch，
-  // 后者失败会让 routesAdded 仍为 true，于是 fetchCurrentMenu 跳过注册，动态路由彻底丢失。
+  // 清 matcher、清状态、拉菜单、注册路由合并为一次原子操作。
   rebuildCurrentMenu({ dispatch, commit }) {
     if (buildingPromise) return buildingPromise
     const task = Promise.resolve().then(() => {
       if (resetRouterMatcher()) {
         commit('RESET_MENU')
       } else {
-        // 没有 resetRouter 时不能清 routesAdded，否则会对同一路径重复 addRoute
+        // 无 resetRouter 时保留 routesAdded，避免重复注册。
         commit('SET_LOADED', false)
       }
       return dispatch('fetchCurrentMenu', { force: true })
@@ -395,7 +488,7 @@ const actions = {
     return task
   },
 
-  // 非登录导航（整页刷新 / 直接输入业务地址 / 上次注册失败）补齐动态路由
+  // 刷新或直接访问业务地址时补齐动态路由。
   async ensureMenuRoutes({ state, dispatch }) {
     if (state.routesAdded && (state.menus || []).length) return state.menus
     return dispatch('fetchCurrentMenu', { force: !state.loaded })
