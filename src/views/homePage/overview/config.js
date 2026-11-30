@@ -262,6 +262,9 @@ export const REGION_PRICE_COMPARE = [
   { id: 'benchmark', label: '标杆电价', field: 'benchmarkPrice', fields: ['benchmarkPrice'], noDiff: true }
 ]
 
+// 电价区域名字段
+export const PRICE_NAME_FIELD = 'name'
+
 // 电价接口响应字段，按接口文档取值，不兼容未定义的字段
 export const PRICE_DTO_FIELDS = [
   'avgPvSettlementPrice',

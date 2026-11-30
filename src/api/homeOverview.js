@@ -58,25 +58,16 @@ export function queryRegionRanking(data) {
 
 // 地图展示：POST /largeScreen/mapDisplay
 // 入参 { industry, startMonth, endMonth, provinceName, status }
-// 返回 data：
-//   全国请求（provinceName 为空）→ 省份数组：[{ avgSettlementPrice, avgWindSettlementPrice, avgPvSettlementPrice,
-//     benchmarkPrice, projectList: [{ projectName, projectCode, provinceName, cityName, longitude, latitude,
-//     natProject, compCatalog, projectColor, pvSettlementPrice, windSettlementPrice }] }]
-//   省份请求 → 单个同结构对象（当前省）
-// projectList 分类口径：以新字段 projectColor 为准（蓝色=无补贴、绿色=有补贴，只保留两类）；
-//   natProject/compCatalog 为兼容字段，projectColor 缺失时按 natProject=1 兜底为有补贴
+// data：全国→省份数组；省份下钻→地市数组（name 为地市名），兼容单对象/cityPriceList
+// projectList 以 projectColor 分类：蓝色=无补贴、绿色=有补贴；缺失时 natProject=1 兜底
 export function queryMapDisplay(data) {
   return postRequest('/largeScreen/mapDisplay', data)
 }
 
-// 地图电价（地图电价展示 + 热力着色）：POST /largeScreen/mapDisplay/price
-// 入参与 mapDisplay 完全一致：{ industry, startMonth, endMonth, provinceName, status }
-//   - provinceName 为空 → 全国：返回「省名 / 业务区域名（蒙西/蒙东、冀北/河北南网）→ 电价」
-//   - 已下钻省份 → 返回「地市名 → 电价」（key 与地图 GeoJSON 区域名一致）
-// 返回 data 为 Map（省名/地市名 → MapPriceOverviewDto）：
-//   avgPvSettlementPrice 光伏平均结算电价、avgWindSettlementPrice 风电平均结算电价、
-//   benchmarkPrice 标杆电价、pvSettlementPrice 光伏结算电价、windSettlementPrice 风电结算电价
-// 该接口只提供电价，点位/项目数仍由 mapDisplay 提供；某项电价为空时前端回退 mapDisplay 的同名字段
+// 地图电价：POST /largeScreen/mapDisplay/price
+// 入参同 mapDisplay；data: [{ name, avgPvSettlementPrice, avgWindSettlementPrice, benchmarkPrice,
+//   pvSettlementPrice, windSettlementPrice }]，name 为省名/业务区域名或下钻地市名
+// 只提供电价；缺值时前端回退 mapDisplay 同名字段
 export function queryMapPrice(data) {
   return postRequest('/largeScreen/mapDisplay/price', data)
 }

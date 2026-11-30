@@ -222,12 +222,10 @@ function buildCityPriceList(province) {
     .filter(Boolean)
 }
 
-// 电价接口（mapDisplay/price）单条数据：字段与 swagger 一致，只含电价
-// seed 带固定偏移（+300 起），保证与 mapDisplay 里的电价不同 —— 前端一旦回退到旧字段，
-// 页面数值会立刻变化，便于自检「电价是不是真的走了新接口」
-function buildPriceOnly(seed) {
-  // 平均结算电价与结算价分开随机，tooltip 差值（结算价 - 平均价）才有实际意义
+// 电价 mock：name + 电价字段；seed 偏移保证与 mapDisplay 数值不同
+function buildPriceItem(name, seed) {
   return {
+    name,
     avgPvSettlementPrice: String(randomInt(25, 55, seed + 301) / 100),
     avgWindSettlementPrice: String(randomInt(25, 55, seed + 302) / 100),
     benchmarkPrice: String(randomInt(25, 50, seed + 303) / 100),
@@ -387,10 +385,7 @@ module.exports = [
     }
   },
 
-  // 地图电价：POST /largeScreen/mapDisplay/price
-  // 入参 { industry, startMonth, endMonth, provinceName, status }（与 mapDisplay 完全一致）
-  // 全国（provinceName 空）→ { 省名/业务区域名: 电价 }；省份下钻 → { 地市名: 电价 }
-  // 只返回电价，不含项目列表；key 与地图 GeoJSON 区域名一致，前端据此着色（热力）与浮层展示
+  // 地图电价 POST /largeScreen/mapDisplay/price：data 数组，name 为省名/区域名或下钻地市名
   {
     url: '/largeScreen/mapDisplay/price',
     type: 'post',
@@ -404,18 +399,16 @@ module.exports = [
           PROVINCES.find(x => requestName.indexOf(x.name) > -1) || PROVINCES[0]
         let cities = buildCityPriceList(p)
         if (regionHit) cities = cities.filter(c => regionHit.cities.some(n => c.name.indexOf(n) > -1))
-        const result = {}
-        cities.forEach((c, i) => { result[c.name] = buildPriceOnly(i * 7 + 11) })
-        return ok(result)
+        return ok(cities.map((c, i) => buildPriceItem(c.name, i * 7 + 11)))
       }
-      const result = {}
+      const result = []
       PROVINCES.forEach((p, i) => {
         const splits = SPLIT_REGIONS[p.name]
         if (splits) {
-          splits.forEach((r, j) => { result[r.name] = buildPriceOnly(i * 10 + j + 200) })
+          splits.forEach((r, j) => { result.push(buildPriceItem(r.name, i * 10 + j + 200)) })
           return
         }
-        result[fullProvinceName(p.name)] = buildPriceOnly(i + 2)
+        result.push(buildPriceItem(fullProvinceName(p.name), i + 2))
       })
       return ok(result)
     }
@@ -423,7 +416,7 @@ module.exports = [
 
   // 地图展示：POST /largeScreen/mapDisplay
   // 入参 { industry, startMonth, endMonth, provinceName, status }
-  // 全国请求（provinceName 空）→ data: 省份数组；省份请求 → data: 单对象（当前省电价汇总 + 项目列表）
+  // 全国请求（provinceName 空）→ data: 省份数组；省份请求 → data: 地市数组（每项 name 为地市名）
   {
     url: '/largeScreen/mapDisplay',
     type: 'post',
@@ -448,15 +441,21 @@ module.exports = [
         const regionHit = findSplitRegion(requestName)
         const p = (regionHit && PROVINCES.find(x => x.name === regionHit.province)) ||
           PROVINCES.find(x => requestName.indexOf(x.name) > -1) || PROVINCES[0]
-        const group = buildProvinceGroup(p, 5)
-        group.projectList = (group.projectList || []).filter(matchProject)
+        let projects = (buildProvinceGroup(p, 5).projectList || []).filter(matchProject)
         // 区域请求：只返回本区域地市的项目（与全国视图的分区口径一致）
-        if (regionHit) {
-          group.projectList = group.projectList.filter(pr => inRegion(pr, regionHit.cities))
-        }
-        // 下钻按市区着色：附带市区粒度电价（名称与 GeoJSON 区域一致）
-        group.cityPriceList = buildCityPriceList(p)
-        return ok(group)
+        if (regionHit) projects = projects.filter(pr => inRegion(pr, regionHit.cities))
+        let cities = buildCityPriceList(p)
+        if (regionHit) cities = cities.filter(c => regionHit.cities.some(n => c.name.indexOf(n) > -1))
+        // 最新接口：下钻后与全国同构，返回数组，name 即地市名（GeoJSON 区域名）
+        return ok(cities.map(c => {
+          const cityKey = c.name.replace(/(自治州|地区|市|盟|区|县)$/, '')
+          const projectList = projects.filter(pr => String(pr.cityName || '').indexOf(cityKey) > -1)
+          return Object.assign({}, c, {
+            provinceName: fullProvinceName(p.name),
+            projectList,
+            projectCount: projectList.length
+          })
+        }))
       }
       // 全国请求：省名 key 映射（与真实接口一致：{ 省名: 电价汇总+项目列表 }）
       // 内蒙古/河北按业务分区拆分返回（蒙西/蒙东、冀北/河北南网），项目按 cityName 归属分区

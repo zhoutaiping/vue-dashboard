@@ -190,6 +190,7 @@ import {
   BUILD_FILTERS,
   SUBSIDY_FILTERS,
   PRICE_OPTIONS,
+  PRICE_NAME_FIELD,
   pickPriceValue,
   pickPriceFields,
   STATUS_PARAM_MAP,
@@ -531,9 +532,7 @@ export default {
       })
       return list
     },
-    // 电价接口（/largeScreen/mapDisplay/price）索引：地图区域名 → 电价字段
-    // 全国视图的 key 是省名/业务区域名，下钻后是地市名，与 mapDisplay 的分组名同一套口径；
-    // 同时用 {@link resolveGroupName} 归一出的短名/区域名再登记一份，两种写法都能查到
+    // 电价索引：地图区域名 → 电价字段（数组项 name 为省名/区域名/地市名）
     priceLookup() {
       const map = {}
       ;(this.priceGroups || []).forEach(item => {
@@ -607,10 +606,8 @@ export default {
       return list.map(group => this.withApiPrice(group, this.resolveGroupName(group)))
     },
 
-    // 省级下钻的地市条目：把两种返回形态统一成 [{ name: 地市名, ...电价字段, projectList }]
-    //   2. 与全国同构的「地市 → 数据」映射（现网后端：归一化后每个地市一个分组，key 即地市名）
-    // 区域下钻（蒙西/蒙东、冀北/河北南网）时只保留属于该区域的地市：
-    // 后端已按区域返回时该过滤不改变结果，按省返回时由前端过滤掉其它区域
+    // 下钻地市条目统一为 [{ name, ...电价字段, projectList }]
+    // 兼容地市数组、单对象 + cityPriceList、地市 key 映射；区域下钻再按 REGION_SPLIT 过滤
     provinceCityEntries() {
       const groups = this.provinceGroups || []
       const single = groups.length === 1 ? groups[0] : null
@@ -618,8 +615,8 @@ export default {
       const list = useCityPriceList
         ? single.cityPriceList.map(c => Object.assign({ projectList: [] }, c))
         : groups.map(group => Object.assign({}, group, {
-          // 地市名取分组 key（与地图 GeoJSON 区域名一致，不能做省名式的短名截断）
-          name: group._groupKey || group.provinceName || '',
+          // 地市名优先取分组 name / key（与地图 GeoJSON 区域名一致，不能做省名式的短名截断）
+          name: group._groupKey || group.name || group.provinceName || '',
           // 分组里没有 projectCount：与 cityPriceList 字段对齐，浮层显示项目数
           projectCount: (group.projectList || []).length
         }))
@@ -935,37 +932,44 @@ export default {
       if (this.isStale(seq)) return
       this.provinceGroups = this.normalizeProvinceGroups(data)
     },
-    // 全国 → 「省名/业务区域名 → 电价」，下钻 → 「地市名 → 电价」，只用于电价着色（热力）与悬浮浮层
-    // 接口整体失败时保持空数组：此时各分组沿用 mapDisplay 自带的电价字段，地图不失去着色
+    // 电价数组：全国为省名/区域名，下钻为地市名；失败时保留 mapDisplay 自带电价
     async fetchMapPrice(seq = this.nextSeq()) {
-      const data = await this.safeRequest(() => queryMapPrice(this.reportParams), {})
+      const data = await this.safeRequest(() => queryMapPrice(this.reportParams), [])
       if (this.isStale(seq)) return
       this.priceGroups = this.normalizePriceGroups(data)
     },
-    // _short 是地图上的区域名（省短名或业务区域名），与 resolveGroupName 的口径一致，用于二次索引
-    // 电价接口固定返回「省名/区域名 → 电价 DTO」的平铺 Map，不做其它结构兼容
+    // 按数组项的 name 归一化；_short 为地图区域名，用于二次索引
     normalizePriceGroups(data) {
       const list = []
-      if (!data || typeof data !== 'object' || Array.isArray(data)) return list
-      Object.keys(data).forEach(key => {
-        const fields = pickPriceFields(data[key])
+      if (!Array.isArray(data)) return list
+      data.forEach(item => {
+        if (!item || typeof item !== 'object') return
+        const fields = pickPriceFields(item)
         if (!fields) return
-        const name = String(key || '').trim()
+        const name = String(item[PRICE_NAME_FIELD] || '').trim()
         if (!name) return
         const short = provinceShortName(name)
         list.push({ name, _short: normalizeRegionName(short) || short, fields })
       })
       return list
     },
-    // 把电价接口的字段合并到分组/地市数据上（不覆盖 name、projectList 等非电价字段）；
-    // 接口没返回该区域时原样返回，避免把 mapDisplay 的电价也抹掉
+    // 合并电价字段：按原名 / 短名 / 区域名匹配，未命中时保留原数据
     withApiPrice(obj, name) {
-      const price = name ? this.priceLookup[name] : null
+      if (!name) return obj
+      const short = provinceShortName(name)
+      const price = this.priceLookup[name] || this.priceLookup[short] ||
+        this.priceLookup[normalizeRegionName(short)]
       return price ? Object.assign({}, obj, price) : obj
     },
-    // mapDisplay 返回归一化：数组 / 单对象 / 省名 key 映射 → 省份数组
+    // mapDisplay 归一化：数组 / 单对象 / key 映射 → 省份数组；数组项 name 补到 _groupKey
     normalizeProvinceGroups(data) {
-      if (Array.isArray(data)) return data
+      if (Array.isArray(data)) {
+        return data.map(item => {
+          if (!item || typeof item !== 'object' || item._groupKey) return item
+          const name = String(item.name || '').trim()
+          return name ? Object.assign({}, item, { _groupKey: name }) : item
+        })
+      }
       if (data && typeof data === 'object') {
         const looksLikeSingleGroup = data.projectList || data.cityPriceList ||
           data.avgSettlementPrice !== undefined || data.avgWindSettlementPrice !== undefined
