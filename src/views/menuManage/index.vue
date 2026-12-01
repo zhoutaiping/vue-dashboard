@@ -7,7 +7,6 @@
         size="mini"
         label-width="64px"
         class="menu-manage__search-form"
-        @submit.native.prevent="handleSearch"
       >
         <div class="menu-manage__search-bar">
           <div class="menu-manage__search-fields">
@@ -22,6 +21,7 @@
                 :placeholder="field.placeholder"
                 :prefix-icon="field.key === 'keyword' ? 'el-icon-search' : ''"
                 class="menu-manage__search-input"
+                @keyup.enter.native="handleSearch"
               />
             </el-form-item>
             <template v-if="searchExpanded">
@@ -37,6 +37,7 @@
                   clearable
                   :placeholder="field.placeholder"
                   class="menu-manage__search-input"
+                  @keyup.enter.native="handleSearch"
                 />
               </el-form-item>
             </template>
@@ -51,7 +52,7 @@
               {{ searchExpanded ? '收起' : '更多' }}
             </el-button>
             <el-button size="mini" native-type="button" @click="resetSearch">重置</el-button>
-            <el-button type="primary" size="mini" native-type="submit">查询</el-button>
+            <el-button type="primary" size="mini" native-type="button" @click="handleSearch">查询</el-button>
           </div>
         </div>
       </el-form>
@@ -64,7 +65,7 @@
     </div>
     <el-table
       ref="table"
-      v-loading="loading || searchLoading"
+      v-loading="loading"
       :data="tableData"
       row-key="id"
       :tree-props="{ children: 'children' }"
@@ -208,6 +209,7 @@ import { iconExists as hasIcon, legacyIconClass as legacyIcon } from '@/icons/me
 import { effectiveMeantype, meantypeLabel, meantypeTagType, isButtonMeantype } from '@/utils/menu-type'
 import { apiPathsOf, apiPathsText } from '@/utils/menu-api-paths'
 import { emptyMenuSearch, buildMenuSearchParams } from '@/utils/menu-search'
+import { normalizeMenuTree } from '@/utils/menu-tree'
 import MenuFormDrawer from './components/MenuFormDrawer'
 
 const SEARCH_FIELDS = [
@@ -226,14 +228,11 @@ export default {
   data() {
     return {
       loading: false,
-      searchLoading: false,
       searchForm: emptyMenuSearch(),
       searchExpanded: false,
       appliedParams: {},
       rawList: [],
-      searchList: [],
       listSeq: 0,
-      searchSeq: 0,
       expandAll: false,
       parentCount: 0,
       expandedCount: 0,
@@ -258,9 +257,6 @@ export default {
     searchParams() {
       return buildMenuSearchParams(this.searchForm)
     },
-    hasSearchParams() {
-      return Object.keys(this.appliedParams).length > 0
-    },
     highlightTerms() {
       return Object.keys(this.appliedParams)
         .map(key => this.appliedParams[key])
@@ -268,7 +264,7 @@ export default {
         .sort((a, b) => b.length - a.length)
     },
     tableData() {
-      return this.hasSearchParams ? this.searchList : this.rawList
+      return this.rawList
     }
   },
   mounted() {
@@ -286,30 +282,25 @@ export default {
   methods: {
     handleSearch() {
       const params = this.searchParams
-      if (!Object.keys(params).length) {
-        this.resetSearch()
-        return
-      }
       this.appliedParams = params
-      if (this.expandAllBeforeSearch === null) this.expandAllBeforeSearch = this.expandAll
-      this.expandAll = true
-      this.searchMenus(params)
+      if (Object.keys(params).length) {
+        if (this.expandAllBeforeSearch === null) this.expandAllBeforeSearch = this.expandAll
+        this.expandAll = true
+      }
+      this.fetchList(params)
     },
     toggleSearchExpanded() {
       this.searchExpanded = !this.searchExpanded
       this.$nextTick(this.updateTableHeight)
     },
     resetSearch() {
-      this.searchSeq += 1
-      this.searchLoading = false
       this.searchForm = emptyMenuSearch()
       this.appliedParams = {}
-      this.searchList = []
       if (this.expandAllBeforeSearch !== null) {
         this.expandAll = this.expandAllBeforeSearch
         this.expandAllBeforeSearch = null
       }
-      this.$nextTick(this.applyExpandAll)
+      this.fetchList({})
     },
     handleFixMenuCode() {
       const onError = e => this.$message.error(`修复失败：${(e && e.message) || '请求异常'}`)
@@ -405,18 +396,21 @@ export default {
       this.resizeObserver = new window.ResizeObserver(() => this.updateTableHeight())
       this.resizeObserver.observe(this.$refs.header)
     },
-    async fetchList() {
+    async fetchList(params) {
+      const query = params || this.searchParams
       const seq = ++this.listSeq
       this.loading = true
       try {
-        const res = await qryMenuList({})
+        const res = await qryMenuList(query)
         if (seq !== this.listSeq) return
-        if (!this.isOk(res)) {
+        const list = normalizeMenuTree(res)
+        // 接口只要返回了可解析的节点就渲染，避免包装结构或非根节点数据被判为失败
+        if (!this.isOk(res) && !list.length) {
           this.rawList = []
           this.$message.error((res && res.msg) || '菜单列表加载失败')
           return
         }
-        this.rawList = Array.isArray(res.data) ? res.data : []
+        this.rawList = list
         this.$nextTick(() => {
           this.updateTableHeight()
           if (!this.expandedOnce) {
@@ -425,38 +419,12 @@ export default {
           }
           this.restoreExpandState()
         })
-        if (this.hasSearchParams) this.searchMenus(this.appliedParams)
       } catch (error) {
         if (seq !== this.listSeq) return
         this.rawList = []
         this.$message.error((error && error.message) || '菜单列表加载失败')
       } finally {
         if (seq === this.listSeq) this.loading = false
-      }
-    },
-    async searchMenus(params) {
-      if (!Object.keys(params).length) {
-        this.searchList = []
-        return
-      }
-      const seq = ++this.searchSeq
-      this.searchLoading = true
-      try {
-        const res = await qryMenuList(params)
-        if (seq !== this.searchSeq) return
-        if (!this.isOk(res)) {
-          this.searchList = []
-          this.$message.error((res && res.msg) || '菜单搜索失败')
-          return
-        }
-        this.searchList = Array.isArray(res.data) ? res.data : []
-        this.$nextTick(this.restoreExpandState)
-      } catch (error) {
-        if (seq !== this.searchSeq) return
-        this.searchList = []
-        this.$message.error((error && error.message) || '菜单搜索失败')
-      } finally {
-        if (seq === this.searchSeq) this.searchLoading = false
       }
     },
     countTree(list) {
@@ -479,7 +447,7 @@ export default {
       return String(text || '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch])
     },
     expandFirstParent() {
-      if (this.expandAll || this.hasSearchParams || !this.$refs.table) return
+      if (this.expandAll || Object.keys(this.appliedParams).length || !this.$refs.table) return
       const first = this.tableData.find(item => (item.children || []).length)
       if (first) this.$refs.table.toggleRowExpansion(first, true)
     },

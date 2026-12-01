@@ -30,7 +30,7 @@ function postRequest(url, data, params) {
  * 菜单管理树形列表
  * POST /system/menu/tree，application/json
  * body: { apiPath, code, keyword, menuCode, name, url }，字段均可选且由服务端模糊匹配
- * data 为树形数组，节点自带 children
+ * data 可为树形数组或平铺列表（搜索时可能只返回非顶级节点），由 normalizeMenuTree 统一重建
  */
 export function qryMenuList(data) {
   return postRequest('/system/menu/tree', data || {})
