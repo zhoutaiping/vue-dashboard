@@ -1,7 +1,7 @@
 /**
  * 菜单管理 mock
  *
- * 列表接口：GET /system/menu/tree?keyword=xxx
+ * 列表接口：POST /system/menu/tree，body 支持 apiPath / code / keyword / menuCode / name / url 模糊查询
  * 响应结构：{ code: 200, msg: 'success', data: [ ...树形节点 ] }（与真实接口一致）
  *
  * 节点字段（与接口文档一一对应）：
@@ -11,7 +11,7 @@
  *   code       权限编码
  *   name       菜单展示名称
  *   menuCode   前端菜单组件编码
- *   meantype   菜单类型：menu 目录或页面菜单 / button 按钮权限
+ *   meantype   菜单类型：directory 目录 / menu 菜单 / table Table页 / button 按钮权限
  *   icon       菜单图标
  *   url        前端页面组件路径
  *   level      菜单层级：1 一级菜单，2 二级菜单，3 三级菜单
@@ -27,7 +27,7 @@
 // 内存数据：按 src/router/index.js 里实际启用的页面模拟，字段与接口 DTO 一致
 // 一级目录名对应静态路由 meta.firstLevelMenu，页面 menuCode 对应路由 path，
 // url 指向项目里真实的组件文件；真实接口为 @/view/xxx/index.vue，mock 省略 @ 前缀，
-// 避免 Mock.js 把 @xxx 当成数据模板占位符（GET /system/menu/tree 仍走 Mock.mock）
+// 避免 Mock.js 把 @xxx 当成数据模板占位符（POST /system/menu/tree 仍走 Mock.mock）
 // 新增/编辑/删除/排序都改这里，刷新页面后仍然生效（重启 dev server 恢复初始值）
 const MENU_TREE = [
   {
@@ -212,7 +212,7 @@ function toDTO(node) {
     description: node.description || '',
     name: node.name || '',
     menuCode: node.menuCode || '',
-    meantype: node.meantype === 'button' ? 'button' : 'menu',
+    meantype: meantypeOf(node.meantype || node.menutype),
     icon: node.icon || '',
     url: node.url || '',
     level0: Number(node.level0 || node.level) || 1,
@@ -226,6 +226,10 @@ function toDTO(node) {
     deleteFlag: Number(node.deleteFlag) || 0,
     children
   }
+}
+
+function meantypeOf(value) {
+  return String(value === undefined || value === null ? '' : value).trim().toLowerCase() || 'menu'
 }
 
 // 标志位取 0/1；未传（按钮类型）返回 undefined，编辑时保留原值
@@ -244,7 +248,7 @@ function pickDTO(body) {
     code: String(body.code || '').trim(),
     description: String(body.description || ''),
     icon: body.icon ? String(body.icon) : '',
-    meantype: body.meantype === 'button' ? 'button' : 'menu',
+    meantype: meantypeOf(body.meantype || body.menutype),
     menuCode: String(body.menuCode || ''),
     name: String(body.name || '').trim(),
     orderNum: Number(body.orderNum) || 0,
@@ -382,46 +386,78 @@ function countTree(node) {
   return (node.children || []).reduce((sum, child) => sum + 1 + countTree(child), 1)
 }
 
-// keyword 过滤：命中的节点保留全部子级，未命中但后代命中的保留祖先链
-function filterTree(list, keyword) {
-  const kw = String(keyword || '').trim().toLowerCase()
+const SEARCH_FIELDS = ['apiPath', 'code', 'keyword', 'menuCode', 'name', 'url']
+
+function searchText(value) {
+  return String(value === undefined || value === null ? '' : value).trim().toLowerCase()
+}
+
+function toSearchQuery(params) {
+  const query = {}
+  SEARCH_FIELDS.forEach(field => {
+    const value = searchText(params && params[field])
+    if (value) query[field] = value
+  })
+  return query
+}
+
+function nodeSearchValues(node, field) {
+  const apiPaths = (node.apiPaths || []).join(' ')
+  const values = {
+    apiPath: [apiPaths],
+    code: [node.code],
+    keyword: [node.name, node.code, node.menuCode, node.url, apiPaths],
+    menuCode: [node.menuCode],
+    name: [node.name],
+    url: [node.url]
+  }
+  return values[field] || []
+}
+
+function nodeMatches(node, query) {
+  return Object.keys(query).every(field => nodeSearchValues(node, field)
+    .some(value => searchText(value).indexOf(query[field]) > -1))
+}
+
+// 命中节点保留全部子级，未命中但后代命中的保留祖先链
+function filterTree(list, params) {
+  const query = toSearchQuery(params)
   const nodes = (list || [])
     .filter(node => Number(node.deleteFlag) !== 1)
     .map(node => toDTO(node))
-  if (!kw) return nodes
+  if (!Object.keys(query).length) return nodes
 
-  const result = []
-  nodes.forEach(node => {
-    const hit = [node.name, node.code, node.menuCode, node.url, node.description]
-      .some(val => String(val || '').toLowerCase().indexOf(kw) > -1)
-    const children = hit ? node.children : filterTree(node.children, keyword)
+  const walk = tree => tree.reduce((result, node) => {
+    const hit = nodeMatches(node, query)
+    const children = hit ? node.children : walk(node.children)
     if (hit || children.length) {
       result.push(Object.assign({}, node, { children }))
     }
-  })
-  return result
+    return result
+  }, [])
+  return walk(nodes)
 }
 
 module.exports = [
   // 登录人员当前拥有的目录、页面菜单及按钮权限：POST /system/menu/current-menu
   // 请求：form-urlencoded，body 为空、无必填参数；身份由 authorization: Bearer <token> 携带；
   //       文档中的 groupId / userId / name 等均为非必填 query，本接口按登录态直接返回该用户可见菜单
-  // 响应：{ code: 200, msg: 'success', data: [树形菜单] }，字段与 GET /system/menu/tree 完全一致
+  // 响应：{ code: 200, msg: 'success', data: [树形菜单] }，字段与 POST /system/menu/tree 完全一致
   // 数据源直接复用本文件的 MENU_TREE：菜单管理页新增/编辑/删除/排序后，这里立即生效，避免两套菜单数据不一致
   // raw: true —— 真实 DTO 的 url 形如 @/view/xxx/index.vue，Mock.js 会把 @xxx 当数据模板占位符并报 500
   {
     url: '/system/menu/current-menu',
     type: 'post',
     raw: true,
-    response: () => ok(filterTree(MENU_TREE, ''))
+    response: () => ok(filterTree(MENU_TREE, {}))
   },
-  // 菜单树列表：GET /system/menu/tree?keyword=
+  // 菜单树列表：POST /system/menu/tree，body 为 MenuTreeReqDTO
   {
     url: '/system/menu/tree',
-    type: 'get',
+    type: 'post',
     response: config => {
-      const query = (config && config.query) || {}
-      return ok(filterTree(MENU_TREE, query.keyword))
+      const body = (config && config.body) || {}
+      return ok(filterTree(MENU_TREE, body))
     }
   },
   // 菜单-按钮详情：GET /system/menu/info?id=
@@ -452,12 +488,12 @@ module.exports = [
         // 层级以父节点为准（后端自动计算）
         level0: result.level0,
         maxSequence: result.maxSequence,
-        meantype: body.meantype === 'button' ? 'button' : 'menu',
+        meantype: meantypeOf(body.meantype || body.menutype),
         message: '编码已自动生成，可手动修改'
       })
     }
   },
-  // 新增：目录、菜单、按钮：POST /system/menu/save
+  // 新增：目录、菜单、Table页、按钮：POST /system/menu/save
   {
     url: '/system/menu/save',
     type: 'post',
@@ -500,7 +536,7 @@ module.exports = [
       return ok(toDTO(node), '新增成功')
     }
   },
-  // 编辑：目录、菜单、按钮：POST /system/menu/update?id=
+  // 编辑：目录、菜单、Table页、按钮：POST /system/menu/update?id=
   {
     url: '/system/menu/update',
     type: 'post',

@@ -11,7 +11,7 @@ const menuMocks = require('../../../mock/menuManage')
 const MENU_FIELDS = [
   'id', 'pid', 'parentCode', 'code', 'description', 'name', 'menuCode',
   'meantype', 'icon', 'url', 'level0', 'orderNum', 'regular', 'deleteFlag',
-  'cacheFlag', 'sidebarShow', 'children'
+  'cacheFlag', 'sidebarShow', 'apiPaths', 'children'
 ]
 
 describe('POST /system/menu/current-menu mock 契约', () => {
@@ -22,7 +22,7 @@ describe('POST /system/menu/current-menu mock 契约', () => {
     expect(route.type).toBe('post')
     // url 可能是 @/view/...，必须原样返回，不能被 Mock.js 当模板解析
     expect(route.raw).toBe(true)
-    const res = route.response({ body: {}, query: {} })
+    const res = route.response({ body: {}, query: {}})
     expect(res.code).toBe(200)
     expect(res.msg).toBe('success')
     expect(Array.isArray(res.data)).toBe(true)
@@ -30,15 +30,15 @@ describe('POST /system/menu/current-menu mock 契约', () => {
   })
 
   it('节点字段与菜单管理树 DTO 一致', () => {
-    const res = route.response({ body: {}, query: {} })
+    const res = route.response({ body: {}, query: {}})
     MENU_FIELDS.forEach(key => expect(res.data[0]).toHaveProperty(key))
     expect(res.data[0].children).toEqual(expect.any(Array))
   })
 
-  it('复用 GET /system/menu/tree 的同一份内存数据，且过滤逻辑删除节点', () => {
+  it('复用 POST /system/menu/tree 的同一份内存数据，且过滤逻辑删除节点', () => {
     const treeRoute = menuMocks.find(item => item.url === '/system/menu/tree')
-    const tree = treeRoute.response({ query: {} }).data
-    const current = route.response({ body: {}, query: {} }).data
+    const tree = treeRoute.response({ body: {}}).data
+    const current = route.response({ body: {}, query: {}}).data
     expect(current.map(node => node.id)).toEqual(tree.map(node => node.id))
     const walk = list => {
       list.forEach(node => {
@@ -52,7 +52,7 @@ describe('POST /system/menu/current-menu mock 契约', () => {
 
 describe('菜单接口解包', () => {
   it('成功码兼容 200 / 字符串 200 / success 标记', () => {
-    ;[200, '200'].forEach(code => {
+    [200, '200'].forEach(code => {
       expect(isMenuSuccess({ code })).toBe(true)
     })
     expect(isMenuSuccess({ success: true })).toBe(true)
@@ -64,9 +64,9 @@ describe('菜单接口解包', () => {
     const tree = [{ id: 1 }]
     expect(unwrapMenuData(tree)).toEqual(tree)
     expect(unwrapMenuData({ code: 200, data: tree })).toEqual(tree)
-    expect(unwrapMenuData({ code: 200, data: { menus: tree } })).toEqual(tree)
-    expect(unwrapMenuData({ code: 200, data: { list: tree } })).toEqual(tree)
-    expect(unwrapMenuData({ code: 200, data: { tree } })).toEqual(tree)
+    expect(unwrapMenuData({ code: 200, data: { menus: tree }})).toEqual(tree)
+    expect(unwrapMenuData({ code: 200, data: { list: tree }})).toEqual(tree)
+    expect(unwrapMenuData({ code: 200, data: { tree }})).toEqual(tree)
     expect(unwrapMenuData({ code: 200 })).toEqual([])
   })
 

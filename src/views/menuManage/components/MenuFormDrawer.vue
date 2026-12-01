@@ -28,13 +28,16 @@
       class="drawer-form"
     >
       <el-row :gutter="16">
-        <!-- 菜单类型：目录 / 页面菜单（均提交 menu）、按钮（button） -->
+        <!-- 菜单类型：选中值即提交值 -->
         <el-col :span="12">
           <el-form-item label="菜单类型" prop="meantype">
             <el-select v-model="form.meantype" placeholder="请选择" style="width: 100%">
-              <el-option label="目录" value="directory" />
-              <el-option label="菜单" value="menu" />
-              <el-option label="按钮" value="button" />
+              <el-option
+                v-for="option in meantypeOptions"
+                :key="option.value"
+                :label="option.label"
+                :value="option.value"
+              />
             </el-select>
           </el-form-item>
         </el-col>
@@ -121,7 +124,7 @@
           </el-form-item>
         </el-col>
 
-        <!-- 仅目录 / 页面菜单：sidebarShow 是否在左侧栏显示（0 显示，1 不显示） -->
+        <!-- 非按钮类型：sidebarShow 是否在左侧栏显示（0 显示，1 不显示） -->
         <el-col v-if="!isButtonType" :span="12">
           <el-form-item label="是否显示" prop="sidebarShow">
             <el-select v-model="form.sidebarShow" placeholder="请选择" style="width: 100%">
@@ -131,7 +134,7 @@
           </el-form-item>
         </el-col>
 
-        <!-- 仅目录 / 页面菜单：cacheFlag 是否缓存（0 缓存，1 不缓存） -->
+        <!-- 非按钮类型：cacheFlag 是否缓存（0 缓存，1 不缓存） -->
         <el-col v-if="!isButtonType" :span="12">
           <el-form-item label="是否缓存" prop="cacheFlag">
             <el-select v-model="form.cacheFlag" placeholder="请选择" style="width: 100%">
@@ -160,6 +163,13 @@
 <script>
 import { getMenuInfo, saveMenu, updateMenu, generateMenuCode } from '@/api/menuManage'
 import { menuIconNames, iconExists as hasIcon, legacyIconClass as legacyIcon } from '@/icons/menuIcons'
+import {
+  MEANTYPE,
+  MEANTYPE_OPTIONS,
+  effectiveMeantype,
+  normalizeMeantype,
+  isButtonMeantype
+} from '@/utils/menu-type'
 
 // 上级菜单“根目录”的哨兵值：element-ui 的 cascader 把 0 当作空值，无法回显
 const ROOT_PID = -1
@@ -181,6 +191,7 @@ export default {
   data() {
     return {
       saving: false,
+      meantypeOptions: MEANTYPE_OPTIONS,
       form: this.emptyForm(),
       // 权限编码是否可编辑（取 generate-code 的 editable）
       codeEditable: true,
@@ -210,7 +221,7 @@ export default {
     },
     // 按钮类型：字段更少，标签切换成“按钮名称”
     isButtonType() {
-      return this.menutypeOf(this.form) === 'button'
+      return isButtonMeantype(this.form.meantype)
     },
     // 图标下拉选项来自 src/icons 下的 svg 文件；历史数据的旧值也补一项以便编辑回显
     iconOptions() {
@@ -243,7 +254,7 @@ export default {
         })
       return [{ value: ROOT_PID, label: '根目录' }, ...map(this.tree)]
     },
-    // 校验规则：code / name / meantype 必填；目录与菜单还要求选择显示、缓存标志
+    // 校验规则：code / name / meantype 必填；非按钮类型还要求显示、缓存标志
     formRules() {
       const isBtn = this.isButtonType
       const rules = {
@@ -290,8 +301,8 @@ export default {
         name: '',
         menuCode: '',
         description: '',
-        // 展示值：directory 目录 / menu 菜单 / button 按钮，提交时统一映射为 menu|button
-        meantype: 'directory',
+        // 选中值即提交值，兼容旧字段 menutype
+        meantype: MEANTYPE.DIRECTORY,
         icon: '',
         url: '',
         level0: 1,
@@ -329,10 +340,6 @@ export default {
       if (value === 0 || value === 1 || value === '0' || value === '1') return Number(value)
       return fallback === undefined ? '' : fallback
     },
-    // 真实接口字段是 meantype（文档/报错文案误写成 menutype），这里兼容两种写法
-    menutypeOf(row) {
-      return (row && (row.meantype || row.menutype)) || 'menu'
-    },
     findNode(list, id) {
       for (let i = 0; i < (list || []).length; i += 1) {
         const node = list[i]
@@ -368,7 +375,7 @@ export default {
           name: row.name || '',
           menuCode: row.menuCode || '',
           description: row.description || '',
-          meantype: this.menutypeOf(row) === 'button' ? 'button' : ((row.children || []).length ? 'directory' : 'menu'),
+          meantype: effectiveMeantype(row),
           icon: row.icon || '',
           url: row.url || '',
           level0: Number(row.level0) || 1,
@@ -395,7 +402,7 @@ export default {
           name: detail.name || '',
           menuCode: detail.menuCode || '',
           description: detail.description || '',
-          meantype: this.menutypeOf(detail) === 'button' ? 'button' : ((detail.children || []).length ? 'directory' : 'menu'),
+          meantype: effectiveMeantype(detail),
           icon: detail.icon || '',
           url: detail.url || '',
           level0: Number(detail.level0) || 1,
@@ -422,7 +429,7 @@ export default {
     async refreshCode() {
       if (this.mode === 'edit') return
       const pid = this.form.pid === ROOT_PID ? 0 : Number(this.form.pid) || 0
-      const meantype = this.menutypeOf(this.form) === 'button' ? 'button' : 'menu'
+      const meantype = normalizeMeantype(this.form.meantype) || MEANTYPE.MENU
       const key = `${pid}|${meantype}`
       if (key === this.lastCodeKey) return
       this.lastCodeKey = key
@@ -452,8 +459,8 @@ export default {
         if (!valid) return
         this.saving = true
         const pid = this.form.pid === ROOT_PID ? 0 : Number(this.form.pid) || 0
-        // 目录/页面菜单都提交 menu，按钮提交 button；该字段必填，永远不给空值
-        const meantype = this.menutypeOf(this.form) === 'button' ? 'button' : 'menu'
+        // 选中值即提交值，空值兜底为 menu。
+        const meantype = normalizeMeantype(this.form.meantype) || MEANTYPE.MENU
         const apiPaths = this.normalizeApiPaths(this.form.apiPaths)
         if (this.form.apiPaths.length > 1 && apiPaths.length < this.form.apiPaths.length) {
           this.$message.warning('绑定接口存在空行')
@@ -472,7 +479,7 @@ export default {
           pid,
           url: this.isButtonType ? '' : this.form.url || ''
         }
-        // 目录 / 页面菜单才提交这两个 int32 标志位；按钮类型不需要
+        // 非按钮类型才提交这两个 int32 标志位
         if (!this.isButtonType) {
           payload.sidebarShow = Number(this.form.sidebarShow)
           payload.cacheFlag = Number(this.form.cacheFlag)

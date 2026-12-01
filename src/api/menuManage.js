@@ -28,11 +28,12 @@ function postRequest(url, data, params) {
 
 /**
  * 菜单管理树形列表
- * GET /system/menu/tree?keyword=
+ * POST /system/menu/tree，application/json
+ * body: { apiPath, code, keyword, menuCode, name, url }，字段均可选且由服务端模糊匹配
  * data 为树形数组，节点自带 children
  */
-export function qryMenuList(params) {
-  return getRequest('/system/menu/tree', params || {})
+export function qryMenuList(data) {
+  return postRequest('/system/menu/tree', data || {})
 }
 
 /**
@@ -45,9 +46,9 @@ export function getMenuInfo(id) {
 }
 
 /**
- * 新增：目录、菜单、按钮
+ * 新增：目录、菜单、Table页、按钮
  * POST /system/menu/save
- * 目录/页面菜单额外带 sidebarShow(0 显示/1 不显示)、cacheFlag(0 缓存/1 不缓存)，按钮类型不带
+ * 非按钮类型额外带 sidebarShow(0 显示/1 不显示)、cacheFlag(0 缓存/1 不缓存)，按钮类型不带
  * apiPaths：绑定的后端接口路径数组（如 ['/project/list']）
  */
 export function saveMenu(data) {
@@ -55,7 +56,7 @@ export function saveMenu(data) {
 }
 
 /**
- * 编辑：目录、菜单、按钮（id 走 query，其余字段走 body）
+ * 编辑：目录、菜单、Table页、按钮（id 走 query，其余字段走 body）
  * POST /system/menu/update?id=
  * apiPaths：绑定的后端接口路径数组；传空数组可清空
  */

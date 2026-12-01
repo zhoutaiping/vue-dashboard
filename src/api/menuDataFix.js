@@ -1,12 +1,12 @@
 import { qryMenuList, updateMenu } from './menuManage'
 
 /**
- * 一次性数据修复：目录 / 页面菜单中 url 有值的节点
+ * 一次性数据修复：非按钮类型中 url 有值的节点
  *
  *   menuCode = 原来的 url（如 /home/homePage）
  *   url      = @/view + 原来的 url（如 @/view/home/homePage）
  *
- * 复用现有 GET /system/menu/tree 与 POST /system/menu/update?id= 两个接口，
+ * 复用现有 POST /system/menu/tree 与 POST /system/menu/update?id= 两个接口，
  * 串行逐个提交，任一节点失败不影响其余节点。
  *
  * @param {Object}  options
@@ -108,7 +108,7 @@ export async function fixMenuCodeByUrl(options) {
 
       const type = node.meantype || node.menutype || 'menu'
       const url = String(node.url || '').trim()
-      // 目录 / 页面菜单（接口里都是 menu），且 url 有值、尚未修复过
+      // 非按钮类型且 url 有值、尚未修复过
       const needFix = type !== 'button' && !!url && url.indexOf(URL_PREFIX) !== 0
 
       if (needFix) {

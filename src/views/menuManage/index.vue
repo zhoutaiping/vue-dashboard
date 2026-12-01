@@ -1,26 +1,52 @@
 <template>
   <div class="menu-manage">
     <div class="menu-manage__toolbar">
-      <div class="menu-manage__toolbar-left">
-        <el-input
-          v-model="keyword"
-          size="small"
-          clearable
-          placeholder="请输入菜单名称 / 权限编码 / 前端菜单编码"
-          prefix-icon="el-icon-search"
-          class="menu-manage__search"
-        />
-        <el-button size="small" type="primary" icon="el-icon-plus" @click="handleAddTop">新增</el-button>
-        <el-button size="small" class="menu-manage__ghost-btn" @click="toggleExpandAll">
-          {{ expandAll ? '全部收起' : '全部展开' }}
-        </el-button>
-      </div>
+      <el-form
+        :model="searchForm"
+        size="small"
+        label-width="86px"
+        class="menu-manage__search-form"
+        @submit.native.prevent="handleSearch"
+      >
+        <el-form-item label="综合关键字">
+          <el-input
+            v-model="searchForm.keyword"
+            clearable
+            placeholder="名称/权限编码/菜单编码/路由/接口"
+            prefix-icon="el-icon-search"
+            class="menu-manage__search-input"
+          />
+        </el-form-item>
+        <el-form-item label="菜单名称">
+          <el-input v-model="searchForm.name" clearable placeholder="如 项目总览" class="menu-manage__search-input" />
+        </el-form-item>
+        <el-form-item label="权限编码">
+          <el-input v-model="searchForm.code" clearable placeholder="如 RAA1/A" class="menu-manage__search-input" />
+        </el-form-item>
+        <el-form-item label="菜单编码">
+          <el-input v-model="searchForm.menuCode" clearable placeholder="如 MarketDashboard" class="menu-manage__search-input" />
+        </el-form-item>
+        <el-form-item label="路由地址">
+          <el-input v-model="searchForm.url" clearable placeholder="如 /assets/list" class="menu-manage__search-input" />
+        </el-form-item>
+        <el-form-item label="接口路径">
+          <el-input v-model="searchForm.apiPath" clearable placeholder="如 /project/list" class="menu-manage__search-input" />
+        </el-form-item>
+        <el-form-item class="menu-manage__search-actions">
+          <el-button type="primary" native-type="submit" icon="el-icon-search">搜索</el-button>
+          <el-button @click="resetSearch">重置</el-button>
+          <el-button type="primary" icon="el-icon-plus" @click="handleAddTop">新增</el-button>
+          <el-button class="menu-manage__ghost-btn" @click="toggleExpandAll">
+            {{ expandAll ? '全部收起' : '全部展开' }}
+          </el-button>
+        </el-form-item>
+      </el-form>
       <span class="menu-manage__count">共 {{ visibleCount }} 项</span>
     </div>
 
     <el-table
       ref="table"
-      v-loading="loading"
+      v-loading="loading || searchLoading"
       :data="tableData"
       row-key="id"
       :tree-props="{ children: 'children' }"
@@ -93,7 +119,19 @@
         class-name="menu-url-cell"
       >
         <template slot-scope="{ row }">
-          <span class="menu-url">{{ row.url || '--' }}</span>
+          <span class="menu-url" v-html="highlightMatch(row.url || '--')" />
+        </template>
+      </el-table-column>
+
+      <el-table-column label="绑定接口" min-width="220" header-align="center" align="left">
+        <template slot-scope="{ row }">
+          <el-tooltip v-if="apiPathsOf(row).length" placement="top" :open-delay="300">
+            <div slot="content" style="max-width: 420px; line-height: 1.5; word-break: break-all;">
+              <div v-for="(path, index) in apiPathsOf(row)" :key="index">{{ path }}</div>
+            </div>
+            <span class="cell-ellipsis" v-html="highlightMatch(apiPathsText(row))" />
+          </el-tooltip>
+          <span v-else class="cell-ellipsis">--</span>
         </template>
       </el-table-column>
 
@@ -149,6 +187,9 @@
 import { qryMenuList, deleteMenu, moveMenu } from '@/api/menuManage'
 import { fixMenuCodeByUrl as runMenuCodeFix } from '@/api/menuDataFix'
 import { iconExists as hasIcon, legacyIconClass as legacyIcon } from '@/icons/menuIcons'
+import { effectiveMeantype, meantypeLabel, meantypeTagType, isButtonMeantype } from '@/utils/menu-type'
+import { apiPathsOf, apiPathsText } from '@/utils/menu-api-paths'
+import { emptyMenuSearch, buildMenuSearchParams } from '@/utils/menu-search'
 import MenuFormDrawer from './components/MenuFormDrawer'
 
 export default {
@@ -157,9 +198,13 @@ export default {
   data() {
     return {
       loading: false,
-      keyword: '',
+      searchLoading: false,
+      searchForm: emptyMenuSearch(),
+      appliedParams: {},
       rawList: [],
-      totalCount: 0,
+      searchList: [],
+      listSeq: 0,
+      searchSeq: 0,
       expandAll: false,
       parentCount: 0,
       expandedCount: 0,
@@ -174,23 +219,23 @@ export default {
     }
   },
   computed: {
+    searchParams() {
+      return buildMenuSearchParams(this.searchForm)
+    },
+    hasSearchParams() {
+      return Object.keys(this.appliedParams).length > 0
+    },
+    highlightTerms() {
+      return Object.keys(this.appliedParams)
+        .map(key => this.appliedParams[key])
+        .filter(Boolean)
+        .sort((a, b) => b.length - a.length)
+    },
     tableData() {
-      return this.filterTree(this.rawList, this.keyword)
+      return this.hasSearchParams ? this.searchList : this.rawList
     },
     visibleCount() {
-      return this.keyword ? this.countTree(this.tableData) : this.totalCount
-    }
-  },
-  watch: {
-    keyword(val) {
-      if (val) {
-        if (this.expandAllBeforeSearch === null) this.expandAllBeforeSearch = this.expandAll
-        this.expandAll = true
-      } else if (this.expandAllBeforeSearch !== null) {
-        this.expandAll = this.expandAllBeforeSearch
-        this.expandAllBeforeSearch = null
-      }
-      this.$nextTick(this.applyExpandAll)
+      return this.countTree(this.tableData)
     }
   },
   mounted() {
@@ -204,10 +249,33 @@ export default {
     window.removeEventListener('resize', this.updateTableHeight)
   },
   methods: {
+    handleSearch() {
+      const params = this.searchParams
+      if (!Object.keys(params).length) {
+        this.resetSearch()
+        return
+      }
+      this.appliedParams = params
+      if (this.expandAllBeforeSearch === null) this.expandAllBeforeSearch = this.expandAll
+      this.expandAll = true
+      this.searchMenus(params)
+    },
+    resetSearch() {
+      this.searchSeq += 1
+      this.searchLoading = false
+      this.searchForm = emptyMenuSearch()
+      this.appliedParams = {}
+      this.searchList = []
+      if (this.expandAllBeforeSearch !== null) {
+        this.expandAll = this.expandAllBeforeSearch
+        this.expandAllBeforeSearch = null
+      }
+      this.$nextTick(this.applyExpandAll)
+    },
     handleFixMenuCode() {
       const onError = e => this.$message.error(`修复失败：${(e && e.message) || '请求异常'}`)
       this.$confirm(
-        '将遍历菜单树，把目录 / 页面菜单中 url 有值的节点：menuCode 改为原 url 值，url 改为 @/view + 原 url。已修复过的节点会自动跳过。',
+        '将遍历菜单树，把非按钮类型中 url 有值的节点：menuCode 改为原 url 值，url 改为 @/view + 原 url。已修复过的节点会自动跳过。',
         '批量修复 menuCode / url',
         {
           confirmButtonText: '执行修复',
@@ -257,18 +325,16 @@ export default {
       return legacyIcon(name)
     },
     menutypeOf(row) {
-      return (row && (row.meantype || row.menutype)) || 'menu'
+      return effectiveMeantype(row)
     },
     meantypeText(row) {
-      if (this.menutypeOf(row) === 'button') return '按钮'
-      return (row.children || []).length && row.children.some(i => i.meantype === 'menu') ? '目录' : '菜单'
+      return meantypeLabel(this.menutypeOf(row))
     },
     meantypeTag(row) {
-      if (this.menutypeOf(row) === 'button') return 'warning'
-      return ''
+      return meantypeTagType(this.menutypeOf(row))
     },
     flagText(row, field, zeroText, oneText) {
-      if (this.menutypeOf(row) === 'button') return '--'
+      if (isButtonMeantype(this.menutypeOf(row))) return '--'
       const value = row[field]
       if (value === 0 || value === '0') return zeroText
       if (value === 1 || value === '1') return oneText
@@ -280,6 +346,8 @@ export default {
     cacheFlagText(row) {
       return this.flagText(row, 'cacheFlag', '缓存', '不缓存')
     },
+    apiPathsOf,
+    apiPathsText,
     isLocked(row) {
       return row.regular === 0 || row.regular === '0'
     },
@@ -287,59 +355,80 @@ export default {
       this.tableHeight = Math.max(320, window.innerHeight - 172)
     },
     async fetchList() {
+      const seq = ++this.listSeq
       this.loading = true
-      const res = await qryMenuList({})
-      this.loading = false
-      if (!this.isOk(res)) {
+      try {
+        const res = await qryMenuList({})
+        if (seq !== this.listSeq) return
+        if (!this.isOk(res)) {
+          this.rawList = []
+          this.$message.error((res && res.msg) || '菜单列表加载失败')
+          return
+        }
+        this.rawList = Array.isArray(res.data) ? res.data : []
+        this.$nextTick(() => {
+          this.updateTableHeight()
+          if (!this.expandedOnce) {
+            this.expandedOnce = true
+            this.expandFirstParent()
+          }
+          this.restoreExpandState()
+        })
+        if (this.hasSearchParams) this.searchMenus(this.appliedParams)
+      } catch (error) {
+        if (seq !== this.listSeq) return
         this.rawList = []
-        this.totalCount = 0
-        this.$message.error((res && res.msg) || '菜单列表加载失败')
+        this.$message.error((error && error.message) || '菜单列表加载失败')
+      } finally {
+        if (seq === this.listSeq) this.loading = false
+      }
+    },
+    async searchMenus(params) {
+      if (!Object.keys(params).length) {
+        this.searchList = []
         return
       }
-      this.rawList = Array.isArray(res.data) ? res.data : []
-      this.totalCount = this.countTree(this.rawList)
-      this.$nextTick(() => {
-        this.updateTableHeight()
-        if (!this.expandedOnce) {
-          this.expandedOnce = true
-          this.expandFirstParent()
+      const seq = ++this.searchSeq
+      this.searchLoading = true
+      try {
+        const res = await qryMenuList(params)
+        if (seq !== this.searchSeq) return
+        if (!this.isOk(res)) {
+          this.searchList = []
+          this.$message.error((res && res.msg) || '菜单搜索失败')
+          return
         }
-        this.restoreExpandState()
-      })
+        this.searchList = Array.isArray(res.data) ? res.data : []
+        this.$nextTick(this.restoreExpandState)
+      } catch (error) {
+        if (seq !== this.searchSeq) return
+        this.searchList = []
+        this.$message.error((error && error.message) || '菜单搜索失败')
+      } finally {
+        if (seq === this.searchSeq) this.searchLoading = false
+      }
     },
     countTree(list) {
       return (list || []).reduce((sum, item) => sum + 1 + this.countTree(item.children), 0)
     },
-    // 按菜单名称 / 权限编码 / 前端菜单编码模糊搜索；每层都递归过滤，命中节点靠 children.length 把父链带回，
-    // 父节点命中时其子节点同样按关键词过滤，避免带出与关键词无关的子树
-    filterTree(list, keyword) {
-      const kw = String(keyword || '').trim().toLowerCase()
-      const walk = nodes => (nodes || []).reduce((result, node) => {
-        const children = walk(node.children)
-        // 关键词为空时全部命中：始终返回新建对象数组，与搜索态结构一致，
-        // 避免 el-table 树形模式按 row-key 复用旧节点导致清空后不恢复完整数据
-        const hit = !kw || [node.name, node.code, node.menuCode]
-          .some(val => String(val || '').toLowerCase().indexOf(kw) > -1)
-        if (hit || children.length) {
-          result.push(Object.assign({}, node, { children }))
-        }
-        return result
-      }, [])
-      return walk(list)
-    },
     highlightMatch(value) {
       const text = String(value || '')
-      const kw = String(this.keyword || '').trim()
-      if (!kw) return this.escapeHtml(text)
       const escaped = this.escapeHtml(text)
-      const pattern = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const pattern = this.highlightTerms
+        .map(term => this.escapeRegExp(this.escapeHtml(term)))
+        .filter(Boolean)
+        .join('|')
+      if (!pattern) return escaped
       return escaped.replace(new RegExp(pattern, 'ig'), match => `<em class="menu-search__hit">${match}</em>`)
+    },
+    escapeRegExp(value) {
+      return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     },
     escapeHtml(text) {
       return String(text || '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch])
     },
     expandFirstParent() {
-      if (this.expandAll || this.keyword || !this.$refs.table) return
+      if (this.expandAll || this.hasSearchParams || !this.$refs.table) return
       const first = this.tableData.find(item => (item.children || []).length)
       if (first) this.$refs.table.toggleRowExpansion(first, true)
     },
@@ -526,19 +615,25 @@ export default {
 
   &__toolbar {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
+    gap: 12px;
     margin-bottom: 12px;
   }
 
-  &__toolbar-left {
+  &__search-form {
     display: flex;
-    align-items: center;
-    gap: 10px;
+    flex: 1;
+    flex-wrap: wrap;
+    gap: 8px 12px;
   }
 
-  &__search {
-    width: 280px;
+  &__search-form .el-form-item {
+    margin-bottom: 0;
+  }
+
+  &__search-input {
+    width: 180px;
   }
 
   &__ghost-btn {
@@ -546,9 +641,15 @@ export default {
   }
 
   &__count {
+    margin-top: 8px;
+    white-space: nowrap;
     font-size: 12px;
     color: #909399;
   }
+}
+
+::v-deep .menu-manage__search-actions .el-form-item__content {
+  margin-left: 0 !important;
 }
 
 $menu-expand-width: 20px;
