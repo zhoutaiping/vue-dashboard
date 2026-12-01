@@ -464,6 +464,7 @@ export default {
         const apiPaths = this.normalizeApiPaths(this.form.apiPaths)
         if (this.form.apiPaths.length > 1 && apiPaths.length < this.form.apiPaths.length) {
           this.$message.warning('绑定接口存在空行')
+          this.saving = false
           return
         }
         // 严格按文档的 MenuSaveDTO 提交：parentCode / level0 由后端自动维护与计算，这里不再重复传

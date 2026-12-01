@@ -1,49 +1,52 @@
 <template>
   <div class="menu-manage">
-    <div class="menu-manage__toolbar">
+    <div ref="header" class="menu-manage__header">
       <el-form
         :model="searchForm"
-        size="small"
-        label-width="86px"
+        :inline="true"
+        size="mini"
+        label-width="64px"
         class="menu-manage__search-form"
         @submit.native.prevent="handleSearch"
       >
-        <el-form-item label="综合关键字">
-          <el-input
-            v-model="searchForm.keyword"
-            clearable
-            placeholder="名称/权限编码/菜单编码/路由/接口"
-            prefix-icon="el-icon-search"
-            class="menu-manage__search-input"
-          />
-        </el-form-item>
-        <el-form-item label="菜单名称">
-          <el-input v-model="searchForm.name" clearable placeholder="如 项目总览" class="menu-manage__search-input" />
-        </el-form-item>
-        <el-form-item label="权限编码">
-          <el-input v-model="searchForm.code" clearable placeholder="如 RAA1/A" class="menu-manage__search-input" />
-        </el-form-item>
-        <el-form-item label="菜单编码">
-          <el-input v-model="searchForm.menuCode" clearable placeholder="如 MarketDashboard" class="menu-manage__search-input" />
-        </el-form-item>
-        <el-form-item label="路由地址">
-          <el-input v-model="searchForm.url" clearable placeholder="如 /assets/list" class="menu-manage__search-input" />
-        </el-form-item>
-        <el-form-item label="接口路径">
-          <el-input v-model="searchForm.apiPath" clearable placeholder="如 /project/list" class="menu-manage__search-input" />
-        </el-form-item>
-        <el-form-item class="menu-manage__search-actions">
-          <el-button type="primary" native-type="submit" icon="el-icon-search">搜索</el-button>
-          <el-button @click="resetSearch">重置</el-button>
-          <el-button type="primary" icon="el-icon-plus" @click="handleAddTop">新增</el-button>
-          <el-button class="menu-manage__ghost-btn" @click="toggleExpandAll">
-            {{ expandAll ? '全部收起' : '全部展开' }}
-          </el-button>
-        </el-form-item>
+        <div class="menu-manage__search-bar">
+          <div class="menu-manage__search-fields">
+            <el-form-item
+              v-for="(field, index) in searchFields"
+              v-show="searchExpanded || index < collapsedSearchCount"
+              :key="field.key"
+              :label="field.label"
+            >
+              <el-input
+                v-model="searchForm[field.key]"
+                clearable
+                :placeholder="field.placeholder"
+                :prefix-icon="field.key === 'keyword' ? 'el-icon-search' : ''"
+                class="menu-manage__search-input"
+              />
+            </el-form-item>
+          </div>
+          <div class="menu-manage__search-actions">
+            <el-button
+              type="text"
+              size="mini"
+              :icon="searchExpanded ? 'el-icon-arrow-up' : 'el-icon-arrow-down'"
+              @click="toggleSearchExpanded"
+            >
+              {{ searchExpanded ? '收起' : '更多' }}
+            </el-button>
+            <el-button size="mini" @click="resetSearch">重置</el-button>
+            <el-button type="primary" size="mini" native-type="submit">查询</el-button>
+          </div>
+        </div>
       </el-form>
-      <span class="menu-manage__count">共 {{ visibleCount }} 项</span>
+      <div class="menu-manage__table-toolbar">
+        <el-button type="primary" size="mini" icon="el-icon-plus" @click="handleAddTop">新增</el-button>
+        <el-button class="menu-manage__ghost-btn" size="mini" @click="toggleExpandAll">
+          {{ expandAll ? '全部收起' : '全部展开' }}
+        </el-button>
+      </div>
     </div>
-
     <el-table
       ref="table"
       v-loading="loading || searchLoading"
@@ -61,7 +64,7 @@
         prop="name"
         fixed="left"
         label="菜单名称"
-        width="220"
+        width="140"
         class-name="menu-name-cell"
         label-class-name="menu-name-cell"
         header-align="center"
@@ -72,7 +75,7 @@
         </template>
       </el-table-column>
 
-      <el-table-column label="图标" width="70" align="center">
+      <el-table-column label="图标" width="50" align="center">
         <template slot-scope="{ row }">
           <Icon v-if="iconExists(row.icon)" :name="row.icon" class="menu-svg-icon" />
           <i v-else-if="row.icon" :class="legacyIconClass(row.icon)" class="menu-icon" />
@@ -80,31 +83,31 @@
         </template>
       </el-table-column>
 
-      <el-table-column prop="code" label="权限编码" min-width="150" header-align="center" align="left">
+      <el-table-column prop="code" label="权限编码" min-width="100" header-align="center" align="left">
         <template slot-scope="{ row }">
           <span class="cell-ellipsis" :title="row.code" v-html="highlightMatch(row.code)" />
         </template>
       </el-table-column>
 
-      <el-table-column label="菜单类型" width="90" align="center">
+      <el-table-column label="菜单类型" width="70" align="center">
         <template slot-scope="{ row }">
           <el-tag size="mini" effect="plain" :type="meantypeTag(row)">{{ meantypeText(row) }}</el-tag>
         </template>
       </el-table-column>
 
-      <el-table-column label="是否显示" width="90" align="center">
+      <el-table-column label="是否显示" width="70" align="center">
         <template slot-scope="{ row }">
           {{ sidebarShowText(row) }}
         </template>
       </el-table-column>
 
-      <el-table-column label="是否缓存" width="90" align="center">
+      <el-table-column label="是否缓存" width="70" align="center">
         <template slot-scope="{ row }">
           {{ cacheFlagText(row) }}
         </template>
       </el-table-column>
 
-      <el-table-column prop="menuCode" label="前端菜单编码" min-width="250" header-align="center" align="left">
+      <el-table-column prop="menuCode" label="前端菜单编码" min-width="130" header-align="center" align="left">
         <template slot-scope="{ row }">
           <span class="cell-ellipsis" :title="row.menuCode" v-html="highlightMatch(row.menuCode)" />
         </template>
@@ -113,7 +116,7 @@
       <el-table-column
         prop="url"
         label="路由地址（URL）"
-        min-width="280"
+        min-width="170"
         header-align="center"
         align="left"
         class-name="menu-url-cell"
@@ -123,7 +126,7 @@
         </template>
       </el-table-column>
 
-      <el-table-column label="绑定接口" min-width="220" header-align="center" align="left">
+      <el-table-column label="绑定接口" min-width="130" header-align="center" align="left">
         <template slot-scope="{ row }">
           <el-tooltip v-if="apiPathsOf(row).length" placement="top" :open-delay="300">
             <div slot="content" style="max-width: 420px; line-height: 1.5; word-break: break-all;">
@@ -135,7 +138,7 @@
         </template>
       </el-table-column>
 
-      <el-table-column label="排序操作" width="186" align="center">
+      <el-table-column label="排序操作" width="100" align="center">
         <template slot-scope="{ row }">
           <div class="sort-btns">
             <el-button size="mini" class="sort-btn" :disabled="isFirstSibling(row)" @click.stop="handleMove(row, 'up')">
@@ -153,7 +156,7 @@
         </template>
       </el-table-column>
 
-      <el-table-column label="操作" width="196" align="center" fixed="right">
+      <el-table-column label="操作" width="130" align="center" fixed="right">
         <template slot-scope="{ row }">
           <el-button type="text" size="mini" class="link-btn" @click.stop="handleEdit(row)">编辑</el-button>
           <el-button
@@ -192,6 +195,16 @@ import { apiPathsOf, apiPathsText } from '@/utils/menu-api-paths'
 import { emptyMenuSearch, buildMenuSearchParams } from '@/utils/menu-search'
 import MenuFormDrawer from './components/MenuFormDrawer'
 
+const SEARCH_FIELDS = [
+  { key: 'keyword', label: '模糊搜索', placeholder: '模糊搜索' },
+  { key: 'name', label: '菜单名称', placeholder: '项目总览' },
+  { key: 'code', label: '权限编码', placeholder: 'RAA1/A' },
+  { key: 'menuCode', label: '菜单编码', placeholder: 'dashboard' },
+  { key: 'url', label: '路由地址', placeholder: '/assets/list' },
+  { key: 'apiPath', label: '接口路径', placeholder: '/project/test' }
+]
+const COLLAPSED_SEARCH_COUNT = 5
+
 export default {
   name: 'MenuManage',
   components: { MenuFormDrawer },
@@ -200,6 +213,8 @@ export default {
       loading: false,
       searchLoading: false,
       searchForm: emptyMenuSearch(),
+      searchExpanded: false,
+      collapsedSearchCount: COLLAPSED_SEARCH_COUNT,
       appliedParams: {},
       rawList: [],
       searchList: [],
@@ -210,6 +225,7 @@ export default {
       expandedCount: 0,
       batchSyncing: false,
       tableHeight: 560,
+      resizeObserver: null,
       expandedOnce: false,
       expandAllBeforeSearch: null,
       drawerVisible: false,
@@ -219,6 +235,9 @@ export default {
     }
   },
   computed: {
+    searchFields() {
+      return SEARCH_FIELDS
+    },
     searchParams() {
       return buildMenuSearchParams(this.searchForm)
     },
@@ -233,20 +252,19 @@ export default {
     },
     tableData() {
       return this.hasSearchParams ? this.searchList : this.rawList
-    },
-    visibleCount() {
-      return this.countTree(this.tableData)
     }
   },
   mounted() {
     window.addEventListener('resize', this.updateTableHeight)
     this.$nextTick(() => {
       this.updateTableHeight()
+      this.observeHeaderSize()
       this.fetchList()
     })
   },
   beforeDestroy() {
     window.removeEventListener('resize', this.updateTableHeight)
+    if (this.resizeObserver) this.resizeObserver.disconnect()
   },
   methods: {
     handleSearch() {
@@ -259,6 +277,10 @@ export default {
       if (this.expandAllBeforeSearch === null) this.expandAllBeforeSearch = this.expandAll
       this.expandAll = true
       this.searchMenus(params)
+    },
+    toggleSearchExpanded() {
+      this.searchExpanded = !this.searchExpanded
+      this.$nextTick(this.updateTableHeight)
     },
     resetSearch() {
       this.searchSeq += 1
@@ -352,7 +374,19 @@ export default {
       return row.regular === 0 || row.regular === '0'
     },
     updateTableHeight() {
-      this.tableHeight = Math.max(320, window.innerHeight - 172)
+      const table = this.$refs.table
+      const top = table && table.$el ? table.$el.getBoundingClientRect().top : 172
+      const height = Math.max(240, window.innerHeight - top - 16)
+      if (this.tableHeight === height) return
+      this.tableHeight = height
+      this.$nextTick(() => {
+        if (table && typeof table.doLayout === 'function') table.doLayout()
+      })
+    },
+    observeHeaderSize() {
+      if (!window.ResizeObserver || !this.$refs.header) return
+      this.resizeObserver = new window.ResizeObserver(() => this.updateTableHeight())
+      this.resizeObserver.observe(this.$refs.header)
     },
     async fetchList() {
       const seq = ++this.listSeq
@@ -610,46 +644,96 @@ export default {
 <style lang="scss" scoped>
 .menu-manage {
   box-sizing: border-box;
-  min-height: calc(100vh - 84px);
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 84px);
+  min-height: 0;
   padding: 16px;
+  overflow: hidden;
 
-  &__toolbar {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 12px;
+  &__header {
+    flex: 0 0 auto;
+    min-width: 0;
+    margin-bottom: 8px;
   }
 
-  &__search-form {
+  &__search-bar {
     display: flex;
-    flex: 1;
     flex-wrap: wrap;
-    gap: 8px 12px;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  &__search-fields {
+    flex: 1 1 600px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 8px;
+    min-width: 0;
   }
 
   &__search-form .el-form-item {
-    margin-bottom: 0;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    margin: 0;
   }
 
   &__search-input {
-    width: 180px;
+    width: 100%;
+  }
+
+  &__search-actions {
+    flex: 0 0 auto;
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: flex-end;
+    align-self: flex-start;
+    gap: 8px;
+    margin-left: auto;
+    white-space: nowrap;
+  }
+
+  &__table-toolbar {
+    display: flex;
+    justify-content: flex-start;
+    gap: 8px;
+    margin-top: 8px;
+  }
+
+  &__table {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
   }
 
   &__ghost-btn {
     margin-left: 0;
   }
-
-  &__count {
-    margin-top: 8px;
-    white-space: nowrap;
-    font-size: 12px;
-    color: #909399;
-  }
 }
 
-::v-deep .menu-manage__search-actions .el-form-item__content {
+::v-deep .menu-manage__search-form .el-form-item__label {
+  flex: 0 0 64px;
+  float: none;
+  width: 64px;
+  padding-right: 6px;
+  text-align: right;
+}
+
+::v-deep .menu-manage__search-form .el-form-item__content {
+  flex: 1;
+  min-width: 0;
   margin-left: 0 !important;
+}
+
+::v-deep .menu-manage__search-actions .el-button + .el-button {
+  margin-left: 0;
+}
+
+::v-deep .menu-manage__table-toolbar .el-button + .el-button {
+  margin-left: 0;
 }
 
 $menu-expand-width: 20px;
@@ -728,10 +812,10 @@ $menu-expand-gap: 3px;
 }
 
 .sort-btn {
-  width: 52px;
+  width: 44px;
   height: 18px;
   padding: 0;
-  font-size: 11px;
+  font-size: 10px;
   line-height: 16px;
   border-radius: 2px;
   background: #ecf5ff;
@@ -758,7 +842,7 @@ $menu-expand-gap: 3px;
 }
 
 .link-btn {
-  padding: 0 4px;
+  padding: 0 2px;
   color: #0088ff;
 
   &:hover {
