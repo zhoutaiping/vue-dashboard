@@ -12,8 +12,7 @@
         <div class="menu-manage__search-bar">
           <div class="menu-manage__search-fields">
             <el-form-item
-              v-for="(field, index) in searchFields"
-              v-show="searchExpanded || index < collapsedSearchCount"
+              v-for="field in primarySearchFields"
               :key="field.key"
               :label="field.label"
             >
@@ -25,17 +24,33 @@
                 class="menu-manage__search-input"
               />
             </el-form-item>
+            <template v-if="searchExpanded">
+              <div class="menu-manage__search-break" />
+              <el-form-item
+                v-for="field in extraSearchFields"
+                :key="field.key"
+                :label="field.label"
+                class="menu-manage__search-item--extra"
+              >
+                <el-input
+                  v-model="searchForm[field.key]"
+                  clearable
+                  :placeholder="field.placeholder"
+                  class="menu-manage__search-input"
+                />
+              </el-form-item>
+            </template>
           </div>
           <div class="menu-manage__search-actions">
             <el-button
-              type="text"
               size="mini"
+              native-type="button"
               :icon="searchExpanded ? 'el-icon-arrow-up' : 'el-icon-arrow-down'"
               @click="toggleSearchExpanded"
             >
               {{ searchExpanded ? '收起' : '更多' }}
             </el-button>
-            <el-button size="mini" @click="resetSearch">重置</el-button>
+            <el-button size="mini" native-type="button" @click="resetSearch">重置</el-button>
             <el-button type="primary" size="mini" native-type="submit">查询</el-button>
           </div>
         </div>
@@ -214,7 +229,6 @@ export default {
       searchLoading: false,
       searchForm: emptyMenuSearch(),
       searchExpanded: false,
-      collapsedSearchCount: COLLAPSED_SEARCH_COUNT,
       appliedParams: {},
       rawList: [],
       searchList: [],
@@ -235,8 +249,11 @@ export default {
     }
   },
   computed: {
-    searchFields() {
-      return SEARCH_FIELDS
+    primarySearchFields() {
+      return SEARCH_FIELDS.slice(0, COLLAPSED_SEARCH_COUNT)
+    },
+    extraSearchFields() {
+      return SEARCH_FIELDS.slice(COLLAPSED_SEARCH_COUNT)
     },
     searchParams() {
       return buildMenuSearchParams(this.searchForm)
@@ -667,17 +684,30 @@ export default {
 
   &__search-fields {
     flex: 1 1 600px;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     gap: 8px;
     min-width: 0;
   }
 
   &__search-form .el-form-item {
+    flex: 1 1 170px;
     display: flex;
     align-items: center;
     min-width: 0;
     margin: 0;
+  }
+
+  &__search-break {
+    flex: 0 0 100%;
+    width: 100%;
+    height: 0;
+  }
+
+  &__search-item--extra {
+    flex: 0 1 220px;
+    max-width: 220px;
   }
 
   &__search-input {
