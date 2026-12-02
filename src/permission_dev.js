@@ -15,9 +15,15 @@ import store from '@/store'
 import { resolveTrackerMenuFields } from '@/util/menu-tracker'
 
 function canTo(to, from, next) {
-  // 旧实现在同路径时 location.reload()，会整页刷新掉刚注册的动态路由和内存 token。
-  // vue-router 的 to.query 恒为对象，这个分支本就不会命中，直接去掉。
   next && next()
+}
+
+// 剔除一次性登录参数，保留业务 query
+function stripLoginQuery(query) {
+  const result = Object.assign({}, query || {})
+  delete result.uaaToken
+  delete result.appToken
+  return result
 }
 
 const noteMsg = {
@@ -41,8 +47,8 @@ function jumpTo(msg = noteMsg.noPermission, path) {
     window.top.location.href = '/login'
   })
 }
-// 导航守卫里 replace 重定向 / 登录并发 push 会产生这类竞争错误，都是无害的
-// vue-router 3.5+ 的这类错误未必带 name，只有 _isRouter 标记或固定文案，这里一并识别
+
+// 导航竞争错误，忽略即可
 function isIgnorableNavError(error) {
   if (!error) return false
   const names = ['NavigationCancelled', 'NavigationDuplicated', 'NavigationRedundant', 'NavigationRedirected']
@@ -73,13 +79,11 @@ function createDone(next) {
   }
 }
 
-// 这类竞争错误走全局 unhandledrejection，无法在 next() 返回值上 catch
 window.addEventListener('unhandledrejection', event => {
   if (isIgnorableNavError(event && event.reason)) event.preventDefault()
 })
 
-// 登录页的 router.push 多数没接 catch，守卫里的 abort/redirect 会冒出 Uncaught (in promise)
-// 在路由方法上统一兜底，promise 原样返回，不影响调用方 then
+// 路由方法统一兜底，只重试一次
 function withNavFailureGuard(method) {
   const original = router[method].bind(router)
   let retrying = false
@@ -92,17 +96,17 @@ function withNavFailureGuard(method) {
           console.error(error)
           return
         }
-        // 登录页 push 首页时可能命中 NavigationDuplicated/Avoided redundant：
-        // 只在 router 层重试一次。整页 assign 会清空内存 token 并重走登录流程，
-        // 正是"跳到目标页后又回到登录页"的来源之一。
         const location = args[0]
         const target = typeof location === 'string'
           ? location
-          : (location && (location.path || location.fullPath))
+          : (location && (location.fullPath || location.path))
+        const retryLocation = typeof location === 'string'
+          ? location
+          : Object.assign({}, location, { replace: true })
         if (target && !retrying && window.location.pathname !== target.split('?')[0]) {
           console.warn('[permission] 路由重复导航，使用 replace 重试', target)
           retrying = true
-          Promise.resolve(original({ path: target, replace: true }))
+          Promise.resolve(original(retryLocation))
             .catch(error => {
               if (!isIgnorableNavError(error)) console.error(error)
             })
@@ -116,7 +120,7 @@ function withNavFailureGuard(method) {
 withNavFailureGuard('push')
 withNavFailureGuard('replace')
 
-// 菜单 cacheFlag → 路由 meta.cache：$route.meta 来自路由记录，只改菜单数据不会反映到 $route
+// 菜单 cacheFlag → 路由 meta.cache
 function normalizeCacheKey(value) {
   return String(value === undefined || value === null ? '' : value)
     .trim().replace(/[?#].*$/, '').replace(/^\/+/, '').replace(/\/+$/, '').toLowerCase()
@@ -154,7 +158,7 @@ function findCachePage(pages, route) {
     const hit = pages.find(page => page.path === keys[i] || page.name === keys[i])
     if (hit) return hit
   }
-  // 菜单 menuCode 带多级目录、静态路由只有末段时按末段兜底
+  // menuCode 多级目录、静态路由只有末段时按末段兜底
   for (let i = 0; i < keys.length; i += 1) {
     const segment = lastCacheSegment(keys[i])
     if (!segment) continue
@@ -178,9 +182,7 @@ function syncRouteCacheMeta(routes, menus) {
   walk(routes)
 }
 
-// 业务组件里同时存在 userinfo / userInfo 两种读法（BrandRecon.vue 的 data() 是
-// JSON.parse(localStorage.getItem('userInfo')).account），缓存为 null 时组件创建
-// 直接抛 TypeError，整页空白。统一写两个 key，并保证缓存永远是对象。
+// 统一写 userinfo / userInfo 两个 key，保证缓存始终是对象
 const USER_CACHE_KEYS = ['userinfo', 'userInfo']
 
 function readUserCache() {
@@ -212,11 +214,8 @@ function safeStorageValue(value) {
   return value === null || value === undefined ? '' : value
 }
 
-// 用户信息与首页规则依赖的字段一起落盘，value 为 undefined 时不能写字符串 "undefined"
+// 旧值 + 新值覆盖，避免接口失败时把缓存写成 {}
 function persistUserCache(data) {
-  // 不能先清空缓存：接口偶发失败时 data 为空会把 userinfo 写成 {}，
-  // 目标项目若以此判定登录态，就会把已登录用户踢回 /login。
-  // writeUserCache 是「旧值 + 新值」覆盖语义，切账号时同名字段会被新数据覆盖。
   const info = writeUserCache(data)
   localStorage.setItem('rolelevel', String(safeStorageValue(info.rolelevel)))
   localStorage.setItem('roleList', String(safeStorageValue(info.roleList)))
@@ -231,7 +230,7 @@ function warnFetch(name) {
   }
 }
 
-// 登录链里补齐用户信息缓存；force 时强制刷新，避免切账号复用旧数据
+// force 时强制刷新，避免切账号复用旧数据
 async function loadUserCache(force) {
   if (!force) {
     const cached = readUserCache()
@@ -250,9 +249,7 @@ function isEmptyToken(value) {
   return value === null || value === undefined || value === ''
 }
 
-// 自动登录写 pm2Token / pm1Token / uaaToken，但手动登录（账号密码）的登录函数
-// 常常只写 accessToken / token 或 Cookie。整页跳转后必须都能恢复，否则
-// current-menu 请求拿不到 authorization → 401 → 被踢回 /login。
+// 整页跳转后从 localStorage / Cookie 恢复各类 token
 const TOKEN_STORAGE_KEYS = [
   'pm2Token',
   'pm1Token',
@@ -263,8 +260,7 @@ const TOKEN_STORAGE_KEYS = [
   'oldToken',
   'refreshToken'
 ]
-// 注意：userinfo / userInfo 不能算登录痕迹，守卫入口的 ensureUserCache() 每次都会
-// 写入空对象，把它算进去会让未登录用户也永远不会被拦到 /login。
+// 用户信息缓存不算登录痕迹：守卫入口会写入空对象
 const LOGIN_EVIDENCE_KEYS = TOKEN_STORAGE_KEYS.concat([
   'uaaTokenLong',
   'loginName',
@@ -301,26 +297,20 @@ function findStoredToken() {
   return readCookieToken()
 }
 
-// 整页刷新后内存 token 可能全空，但只要 localStorage / Cookie 里还有登录痕迹，
-// 就说明这次是「已登录用户刷新页面」，不能当成未登录踢回 /login。
+// 有登录痕迹就按「已登录刷新」处理
 function hasLoginEvidence() {
   if (LOGIN_EVIDENCE_KEYS.some(key => {
     const value = localStorage.getItem(key)
     return !isEmptyToken(value) && value !== 'undefined' && value !== 'null'
   })) return true
   if (readCookieToken()) return true
-  // 用户信息缓存里已有真实字段才算痕迹；ensureUserCache() 写的 {} 不算
   const cache = readUserCache()
   return !!(cache && Object.keys(cache).length > 0)
 }
 
-// 整页跳转（window.location.href）会清空内存里的 token；
-// 从 localStorage / Cookie 恢复，否则拉菜单接口和 goRouter 的 token 判断都会失败并跳回 /login
 function restoreTokensFromStorage() {
   const stored = findStoredToken()
   if (!stored) return
-  // 目标项目的 getter 可能返回 undefined / '' 而不是 null，只判 === null 会漏恢复，
-  // 后续业务请求没有 authorization → 401 → 拦截器整页跳回 /login
   if (typeof getAccessToken === 'function' && isEmptyToken(getAccessToken()) && authUtils.setAccessToken) {
     authUtils.setAccessToken(stored.value)
   }
@@ -330,11 +320,7 @@ function restoreTokensFromStorage() {
   console.log('[permission] 从存储恢复 token', { key: stored.key })
 }
 
-// ============ 登录会话引导：登录 + 拉菜单 + 注册动态路由 ============
-// vue-router 3 的三参数守卫只认 next()，不会 await async 守卫返回的 Promise。
-// 旧实现把自动登录整条链挂在 .then() 上，守卫同步返回后导航长时间 pending，
-// 期间任何新导航都会取消它，之后的 next() 失效；并发守卫还会重复登录、重复注册。
-// 这里收敛成「全局唯一、可 await、失败可重试」的 Promise。
+// 全局唯一的会话引导 Promise，避免并发守卫重复登录、重复注册
 let bootstrapPromise = null
 let bootstrapKey = ''
 
@@ -416,21 +402,14 @@ async function runAutoLogin(to) {
   authUtils.setUaaTokenLong(res.data.uaaToken)
   restoreTokensFromStorage()
 
-  // token 落盘后立刻重建动态路由。原来排在 getUserInfo → getUserFunctions 之后，
-  // 守卫要等四个串行接口完成才放行，中间被并发导航打断就再也注册不上
   await rebuildDynamicMenu()
 
-  // 三个用户信息接口互不依赖，并行执行缩短守卫 pending 时间；
-  // 单个接口失败只降级，不让整条登录链崩掉（否则缓存写不进去，页面会空白）
   const [userInfo, functions, paymentInfo] = await Promise.all([
     getUserInfo().catch(warnFetch('getUserInfo')),
     getUserFunctions().catch(warnFetch('getUserFunctions')),
     paymentRequest_getUserInfo().catch(warnFetch('paymentRequest_getUserInfo'))
   ])
 
-  // 缓存必须在放行导航之前落盘，且同时写 userinfo / userInfo 两个 key。
-  // 目标项目组件在 data() 里直接 JSON.parse(getItem('userInfo')).account，
-  // 旧代码只写小写 key，组件拿到 null 就抛 TypeError 导致整页空白。
   persistUserCache(paymentInfo && paymentInfo.data)
 
   if (userInfo && userInfo.userExtInfo) {
@@ -440,8 +419,6 @@ async function runAutoLogin(to) {
   }
   if (userInfo && userInfo.userInfo) authUtils.setName(userInfo.userInfo.name)
 
-  // 按钮权限接口失败或返回空只降级为空权限，绝不能当成登录失败：
-  // 一次接口抖动就把已成功的自动登录踢回 /login 是最常见的误判
   const auth = functions && Array.isArray(functions.data)
     ? functions.data.filter(_ => _.isOn !== 0).map(_ => _.code)
     : []
@@ -450,12 +427,13 @@ async function runAutoLogin(to) {
   if (!auth.length) console.warn('[permission] 按钮权限为空，按已登录放行')
 
   let link = await getHomePage()
-  if (to.query.pm1 && to.path !== link) link = to.path
-  return { link }
+  // pm=1 表示业务系统跳入，登录后留在原页面
+  const businessEntry = !isEmptyToken(to.query.pm) || !isEmptyToken(to.query.pm1)
+  if (businessEntry && to.path !== link) link = to.path
+  return { link, preserveQuery: businessEntry }
 }
 
-// 首页规则给的是业务路径，后端下发的 menuCode 未必一致。
-// 只跳真实注册过的动态页面，避免重定向到空白页后再被兜底踢回 /login。
+// 只跳真实注册过的动态页面
 function resolveRegisteredLink(link) {
   if (router.match(link).matched.length > 0) return link
   const paths = (store.state.menu && store.state.menu.pagePaths) || []
@@ -465,13 +443,11 @@ function resolveRegisteredLink(link) {
     console.warn('[permission] 首页目标未注册，改用真实动态页面', { link, hit })
     return hit
   }
-  // 找不到任何可达页面时不要重定向到空白页，否则会被目标项目兜底踢回 /login
   console.warn('[permission] 首页目标未注册且无可用动态页面，保持当前导航', link)
   return null
 }
 
-// 动态路由注册后当前 to 仍是旧 matcher 解析的，绝不能直接 next() 放行。
-// 统一在这里决定：重定向首页 / 重解析当前导航 / 放行。
+// 动态路由注册后 to 仍是旧 matcher 解析的，统一决定重定向 / 重解析 / 放行
 function finishNavigation(to, from, done, options) {
   const opts = options || {}
   const routesAdded = !!(store.state.menu && store.state.menu.routesAdded)
@@ -482,16 +458,14 @@ function finishNavigation(to, from, done, options) {
   if (opts.link) {
     const target = resolveRegisteredLink(opts.link)
     if (target && target !== to.fullPath) {
-      console.log('[permission] 重定向到首页', { from: to.fullPath, link: target })
-      done({ path: target, replace: true })
+      const query = opts.preserveQuery ? stripLoginQuery(to.query) : undefined
+      console.log('[permission] 重定向到首页', { from: to.fullPath, link: target, query })
+      done({ path: target, query, hash: to.hash, replace: true })
       return
     }
   }
   if (stale) {
-    // 重解析必须剥掉一次性登录参数，否则带 uaaToken 的重定向会再走一遍自动登录
-    const query = Object.assign({}, to.query)
-    delete query.uaaToken
-    delete query.appToken
+    const query = stripLoginQuery(to.query)
     const location = { path: to.path, query, hash: to.hash, replace: true }
     console.log('[permission] 动态路由已注册，重新解析导航', {
       location,
@@ -507,16 +481,12 @@ function finishNavigation(to, from, done, options) {
 let pendingLoginBootstrap = false
 let loginBootstrapDone = false
 
-// vue-router 3 应用启动后的首次导航，from 是 START 路由（path '/'，matched 为空）。
-// 手动登录用 window.location.href 跳业务页时就是这种形态：Vuex / 内存 token /
-// 动态路由全空，且 from 不是 /login，不能用 fromLogin 分支识别。
+// 首次导航 from 是 START 路由
 function isFreshPageLoad(from) {
   if (!from) return true
   return (!from.matched || from.matched.length === 0) && (!from.path || from.path === '/')
 }
 
-// 登录成功后打印全部路由，检查动态路由是否注册完整。
-// matcher.getRoutes() 是 vue-router 3.5+ 才有的，取不到时退回 options.routes。
 function flattenRoutes(routes, prefix, out) {
   (Array.isArray(routes) ? routes : []).forEach(route => {
     if (!route) return
@@ -568,15 +538,13 @@ function dumpAllRoutes(tag) {
   return { allRoutes, checks, missing }
 }
 
-// 控制台可随时手动调用：__dumpRoutes('手动')
+// 控制台可调用：__dumpRoutes('手动')
 if (typeof window !== 'undefined') window.__dumpRoutes = tag => dumpAllRoutes(tag || '手动')
 
 router.beforeEach(async(to, from, next) => {
   const done = createDone(next)
   restoreTokensFromStorage()
-  // 任何组件渲染前都保证 userInfo 缓存是对象，避免 data() 读 null.account 整页崩
   ensureUserCache()
-  // 必须在拉菜单 / 注册动态路由之前记录，否则本次导航的 to 用的是旧 matcher 解析结果
   const routesAddedAtStart = !!(store.state.menu && store.state.menu.routesAdded)
   console.log('[permission] beforeEach', {
     to: to && to.fullPath,
@@ -586,12 +554,6 @@ router.beforeEach(async(to, from, next) => {
     uaaToken: !!(to && to.query && to.query.uaaToken)
   })
   syncRouteCacheMeta(router.options.routes, store.getters.currentMenus)
-  /*
-    to: 路由即将跳到哪
-    from: 从哪个路由出来
-    next(): 不破坏路由跳转，按照之前的路由正常跳转
-    next('/path'): 破坏原来的跳转，跳到新的路由/——————
-  */
   if (to && to.query) {
     if (to.query.account) {
       authUtils.setUserAccount(to.query.account)
@@ -623,7 +585,13 @@ router.beforeEach(async(to, from, next) => {
     if (paymentRequestId || taskId || costname || parent) {
       localStorage.setItem('parent', parent)
     }
-    if (parent !== 'rhzl') {
+    // 无业务参数时不覆盖已有审批缓存
+    const hasApprovalQuery = [
+      paymentRequestId, id, taskId, costname, version, nodeName, timeQuantum,
+      status, isPageState, projectId, planId, type, processId, projectCode,
+      flag, approvalType, jobType, timeYear, timeMonth
+    ].some(value => !isEmptyToken(value))
+    if (parent !== 'rhzl' && hasApprovalQuery) {
       localStorage.setItem(
         'approvalKey',
         JSON.stringify({
@@ -682,10 +650,7 @@ router.beforeEach(async(to, from, next) => {
     return
   }
 
-  // 手动登录若用 window.location.href 整页跳到动态路由路径（/home/homePage 等），
-  // SPA 重启时 matcher 里只有静态路由，末尾的 catch-all（* → /login 或 /404）会在
-  // 守卫注册动态路由之前就改写导航，守卫看到的 to 已经是 /login，于是菜单永远不注册、
-  // 页面停在登录页。用浏览器真实地址还原目标，先补注册再重新导航。
+  // 整页加载的动态路径被 catch-all 改写时，按真实地址还原
   const realPath = window.location.pathname
   const pathRewritten = realPath && realPath !== '/' && realPath !== '/login' &&
     realPath !== to.path && isFreshPageLoad(from)
@@ -709,9 +674,6 @@ router.beforeEach(async(to, from, next) => {
   }
 
   if (to.path === '/login' || to.name === 'login') {
-    // 进入登录页 = 新会话：只重置内存引导状态，不再把 lastWasLogin 写进 localStorage。
-    // 该标记在整页刷新后仍残留，会让后续任意页面跳转被误判为「刚登录」，
-    // 从而 rebuildCurrentMenu() → resetRouter() 清空动态路由，跳转失败并被踢回登录页。
     clearBootstrap()
     localStorage.removeItem('lastWasLogin')
     pendingLoginBootstrap = true
@@ -725,11 +687,9 @@ router.beforeEach(async(to, from, next) => {
     return
   }
 
-  // 不用 localStorage 标记判断来源：整页刷新会清空内存状态但标记还在。
-  // 刷新场景由 menu/ensureMenuRoutes 重新注册动态路由即可，无需走登录重建。
+  // 刷新场景由 ensureMenuRoutes 重新注册路由，不走登录重建
   const cameFromLogin = pendingLoginBootstrap ||
     !!(from && (from.path === '/login' || from.name === 'login'))
-  // 只引导一次；动态路由注册后重解析的守卫里 from 仍是 /login，不能重复清 matcher
   const fromLogin = cameFromLogin && !loginBootstrapDone
   console.log('[permission] 导航', {
     to: to.fullPath,
@@ -742,12 +702,10 @@ router.beforeEach(async(to, from, next) => {
     loginBootstrapDone = true
     pendingLoginBootstrap = false
     localStorage.removeItem('lastWasLogin')
-    // 一个 action 完成「清 matcher → 清状态 → 拉菜单 → 注册」，保证状态与 matcher 同步
     const outcome = await ensureBootstrap(
       `manual:${localStorage.getItem('pm2Token') || ''}`,
       async() => {
         await rebuildDynamicMenu()
-        // 手动登录强制刷新 userInfo 缓存，否则依赖它的页面也会空白
         await loadUserCache(true)
       }
     )
@@ -761,8 +719,6 @@ router.beforeEach(async(to, from, next) => {
     }
     dumpAllRoutes('手动登录')
   } else {
-    // 手动登录整页跳到业务页时 SPA 重新加载，内存 token 已清空。
-    // 必须重新恢复 token 再拉菜单，否则 current-menu 401 → 路由注册失败 → 跳回 /login。
     const fresh = isFreshPageLoad(from)
     if (fresh) {
       restoreTokensFromStorage()
@@ -777,7 +733,7 @@ router.beforeEach(async(to, from, next) => {
     } catch (error) {
       console.warn('[menu] 动态路由补齐失败，保留静态路由', error)
     }
-    // 首次注册可能因 token 恢复时机晚拿到 401，补一次恢复 + 重试，避免菜单永久为空
+    // 首次注册可能因 token 恢复晚拿到 401，补一次重试
     if (!(store.state.menu && store.state.menu.routesAdded)) {
       restoreTokensFromStorage()
       try {
@@ -815,7 +771,6 @@ router.beforeEach(async(to, from, next) => {
 
   finishNavigation(to, from, done, { routesAddedAtStart })
 
-  // 页面标题、一级 / 二级菜单名称统一优先取登录时格式化后的接口菜单数据
   const menuFields = resolveTrackerMenuFields(store.getters.currentMenus, to) || {
     firstLevelMenu: to.meta.firstLevelMenu || '',
     secondLevelMenu: to.meta.title || to.name || ''
@@ -835,7 +790,6 @@ router.beforeEach(async(to, from, next) => {
   })
 })
 
-// 全局后置守卫：捕获「进入页面」动作（to 为即将进入的页面）
 router.afterEach(to => {})
 
 function transformMsg(status) {
@@ -853,8 +807,7 @@ function transformMsg(status) {
 }
 
 function goRouter(to, from, next) {
-  // 守卫的每条分支都必须调用一次 next()，否则导航会永久 pending，
-  // 后续任何并发导航都会把它取消，动态路由注册结果也就丢了。
+  // 每条分支都要调一次 next()
   if (!isEmptyToken(getAccessToken()) && !isEmptyToken(getToken())) {
     const buttonPermissions = getButtonPermissions()
     if (buttonPermissions && buttonPermissions.length) {
@@ -870,14 +823,11 @@ function goRouter(to, from, next) {
     if (permissions.length) {
       setButtonPermissions(permissions)
     } else {
-      // 按钮权限只控制按钮显隐，不该阻塞页面导航。旧实现在这里启动轮询并
-      // location.reload()，会整页刷新掉刚注册的动态路由、清空内存 token。
       console.warn('[permission] 按钮权限暂未就绪，先放行页面')
     }
     canTo(to, from, next)
     return
   }
-  // 整页跳转后内存 token 丢失，但 localStorage / Cookie 里还有登录接口写入的 token
   const stored = findStoredToken()
   if (stored) {
     if (authUtils.setAccessToken) authUtils.setAccessToken(stored.value)
@@ -886,8 +836,6 @@ function goRouter(to, from, next) {
     canTo(to, from, next)
     return
   }
-  // 动态菜单是带 token 才能拉到的，它已注册就说明本次会话有效。
-  // token getter 瞬时读空（内存变量被清 / 双 token 模型差异）不该把用户踢回登录页。
   const sessionReady = !!(store.state.menu && store.state.menu.routesAdded) &&
     (store.getters.currentMenus || []).length > 0
   if (sessionReady) {
@@ -895,9 +843,6 @@ function goRouter(to, from, next) {
     canTo(to, from, next)
     return
   }
-  // 手动登录整页跳到 /home/homePage 时，SPA 重新加载导致 store 和内存 token 全空，
-  // 上面两个条件都不成立。但只要登录函数写过任一登录痕迹，就必须按「已登录刷新」放行，
-  // 让守卫重新注册动态路由；否则会误判未登录，直接踢回 /login。
   if (hasLoginEvidence()) {
     console.warn('[permission] 存在登录痕迹，判定为整页刷新，按已登录放行', {
       to: to.fullPath,
