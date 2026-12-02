@@ -76,4 +76,17 @@ describe('菜单树 POST 搜索', () => {
     expect(idsOf(request({ menuCode: sample.menuCode, apiPath }).data)).toContain(sample.id)
     expect(idsOf(request({ name: sample.name, code: 'NOT_EXIST_CODE' }).data)).not.toContain(sample.id)
   })
+
+  it('meantype 按接口枚举筛选，并兼容目录别名', () => {
+    const full = flatten(request({}).data)
+    const menuNode = full.find(node => node.meantype === 'menu' && Number(node.level0) === 2)
+    const buttonNode = full.find(node => node.meantype === 'button')
+    const topNode = full.find(node => Number(node.level0) === 1)
+
+    expect(idsOf(request({ meantype: 'menu' }).data)).toContain(menuNode.id)
+    expect(idsOf(request({ meantype: 'button' }).data)).toContain(buttonNode.id)
+    expect(idsOf(request({ meantype: 'directory' }).data)).toContain(topNode.id)
+    expect(idsOf(request({ meantype: 'button', name: buttonNode.name }).data)).toContain(buttonNode.id)
+    expect(request({ meantype: 'NOT_EXIST_TYPE' }).data).toEqual([])
+  })
 })

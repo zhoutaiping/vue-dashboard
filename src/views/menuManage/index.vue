@@ -15,7 +15,22 @@
               :key="field.key"
               :label="field.label"
             >
+              <el-select
+                v-if="field.options"
+                v-model="searchForm[field.key]"
+                clearable
+                :placeholder="field.placeholder"
+                class="menu-manage__search-input"
+              >
+                <el-option
+                  v-for="option in field.options"
+                  :key="option.value"
+                  :label="option.label"
+                  :value="option.value"
+                />
+              </el-select>
               <el-input
+                v-else
                 v-model="searchForm[field.key]"
                 clearable
                 :placeholder="field.placeholder"
@@ -32,7 +47,22 @@
                 :label="field.label"
                 class="menu-manage__search-item--extra"
               >
+                <el-select
+                  v-if="field.options"
+                  v-model="searchForm[field.key]"
+                  clearable
+                  :placeholder="field.placeholder"
+                  class="menu-manage__search-input"
+                >
+                  <el-option
+                    v-for="option in field.options"
+                    :key="option.value"
+                    :label="option.label"
+                    :value="option.value"
+                  />
+                </el-select>
                 <el-input
+                  v-else
                   v-model="searchForm[field.key]"
                   clearable
                   :placeholder="field.placeholder"
@@ -212,13 +242,22 @@ import { emptyMenuSearch, buildMenuSearchParams } from '@/utils/menu-search'
 import { normalizeMenuTree } from '@/utils/menu-tree'
 import MenuFormDrawer from './components/MenuFormDrawer'
 
+// 列表查询按接口 MenuTreeReqDTO 的可用值，独立于表单 / 展示用的菜单类型枚举
+const MEANTYPE_SEARCH_OPTIONS = [
+  { value: 'directory', label: '目录' },
+  { value: 'menu', label: '菜单' },
+  { value: 'tab', label: 'Tab页' },
+  { value: 'button', label: '按钮' }
+]
+
 const SEARCH_FIELDS = [
   { key: 'keyword', label: '模糊搜索', placeholder: '模糊搜索' },
   { key: 'name', label: '菜单名称', placeholder: '项目总览' },
   { key: 'code', label: '权限编码', placeholder: 'RAA1/A' },
   { key: 'menuCode', label: '菜单编码', placeholder: 'dashboard' },
   { key: 'url', label: '路由地址', placeholder: '/assets/list' },
-  { key: 'apiPath', label: '接口路径', placeholder: '/project/test' }
+  { key: 'apiPath', label: '接口路径', placeholder: '/project/test' },
+  { key: 'meantype', label: '菜单类型', placeholder: '全部类型', options: MEANTYPE_SEARCH_OPTIONS }
 ]
 const COLLAPSED_SEARCH_COUNT = 5
 
@@ -259,6 +298,8 @@ export default {
     },
     highlightTerms() {
       return Object.keys(this.appliedParams)
+        // meantype 是枚举筛选值，不参与表格文本高亮
+        .filter(key => key !== 'meantype')
         .map(key => this.appliedParams[key])
         .filter(Boolean)
         .sort((a, b) => b.length - a.length)

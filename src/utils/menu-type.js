@@ -8,7 +8,7 @@ export const MEANTYPE = {
 export const MEANTYPE_OPTIONS = [
   { value: MEANTYPE.DIRECTORY, label: '目录' },
   { value: MEANTYPE.MENU, label: '菜单' },
-  { value: MEANTYPE.TABLE, label: 'Table页' },
+  { value: MEANTYPE.TABLE, label: 'Tab页' },
   { value: MEANTYPE.BUTTON, label: '按钮' }
 ]
 

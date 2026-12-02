@@ -1,7 +1,7 @@
 /**
  * 菜单管理 mock
  *
- * 列表接口：POST /system/menu/tree，body 支持 apiPath / code / keyword / menuCode / name / url 模糊查询
+ * 列表接口：POST /system/menu/tree，body 支持 apiPath / code / keyword / meantype / menuCode / name / url 查询
  * 响应结构：{ code: 200, msg: 'success', data: [ ...树形节点 ] }（与真实接口一致）
  *
  * 节点字段（与接口文档一一对应）：
@@ -386,7 +386,7 @@ function countTree(node) {
   return (node.children || []).reduce((sum, child) => sum + 1 + countTree(child), 1)
 }
 
-const SEARCH_FIELDS = ['apiPath', 'code', 'keyword', 'menuCode', 'name', 'url']
+const SEARCH_FIELDS = ['apiPath', 'code', 'keyword', 'meantype', 'menuCode', 'name', 'url']
 
 function searchText(value) {
   return String(value === undefined || value === null ? '' : value).trim().toLowerCase()
@@ -403,10 +403,13 @@ function toSearchQuery(params) {
 
 function nodeSearchValues(node, field) {
   const apiPaths = (node.apiPaths || []).join(' ')
+  const type = String(node.meantype || node.menutype || '')
   const values = {
     apiPath: [apiPaths],
     code: [node.code],
     keyword: [node.name, node.code, node.menuCode, node.url, apiPaths],
+    // 接口枚举 directory / menu / tab / button；历史数据里目录仍是 menu、Tab页仍是 table，用别名兼容
+    meantype: [type, Number(node.level0) === 1 ? 'directory' : '', type === 'table' ? 'tab' : ''],
     menuCode: [node.menuCode],
     name: [node.name],
     url: [node.url]

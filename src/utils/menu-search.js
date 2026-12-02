@@ -1,4 +1,4 @@
-export const MENU_SEARCH_FIELDS = ['apiPath', 'code', 'keyword', 'menuCode', 'name', 'url']
+export const MENU_SEARCH_FIELDS = ['apiPath', 'code', 'keyword', 'meantype', 'menuCode', 'name', 'url']
 
 export function emptyMenuSearch() {
   return MENU_SEARCH_FIELDS.reduce((form, field) => {
