@@ -361,11 +361,13 @@ async function runAutoLogin(to) {
   authUtils.setOldToken(uaaToken)
   authUtils.setToken(uaaToken)
   authUtils.setUserAccount(account)
-  localStorage.setItem('version', to.query.version || '')
+  // 登录接口读 version 缓存，先清掉旧值
+  localStorage.removeItem('version')
   localStorage.setItem('uaaToken', uaaToken)
   authUtils.setRefreshToken(uaaToken)
 
-  const res = await newToLogin({ uaaToken, account })
+  const loginParams = { uaaToken, account }
+  const res = await newToLogin(loginParams)
   if (Number(res.status) !== 1) {
     const status = Number(res.status || res.code)
     if ([501].includes(status)) {
