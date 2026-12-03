@@ -140,7 +140,7 @@ function pickCityName(province, seed) {
 }
 
 // 生成地图展示数据（mapDisplay）：每省 = 电价汇总 + 项目列表
-// projectList 分类口径：以 projectColor 为准（蓝色=无补贴、绿色=有补贴），
+// projectList 分类口径：以 projectColor 为准（'1'=无补贴/蓝、'2'=已补贴/绿），
 // natProject/compCatalog 仅为接口保留字段，不再参与分类（不再有合规清单）
 function buildMapProject(province, seed) {
   const nat = [0, 1, 1, null][seed % 4]
@@ -157,7 +157,7 @@ function buildMapProject(province, seed) {
     latitude: String(province.lat + randomInt(-15, 15, seed) / 10),
     natProject: nat === null ? null : String(nat),
     compCatalog: comp === null ? null : String(comp),
-    projectColor: nat === 1 ? '绿色' : '蓝色', // 蓝色=无补贴、绿色=有补贴
+    projectColor: nat === 1 ? '2' : '1', // '1'=无补贴（蓝）、'2'=已补贴（绿），接口返回字符串
     pvSettlementPrice: String(randomInt(20, 60, seed) / 100),
     windSettlementPrice: String(randomInt(20, 60, seed + 5) / 100),
     // 点位详情卡片字段（原型：点击点位弹出白色卡片）
@@ -610,7 +610,7 @@ module.exports = [
       const list = (group.projectList || []).slice(0, 8).map(p => {
         // 分类口径与地图点位一致：按 projectColor 只分无补贴/已补贴
         const nat = Number(p.natProject)
-        const categoryName = p.projectColor === '绿色' ? '已补贴' : '无补贴'
+        const categoryName = p.projectColor === '2' ? '已补贴' : '无补贴'
         return {
           id: p.projectCode,
           name: p.projectName,

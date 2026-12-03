@@ -206,7 +206,7 @@ export default {
       if (!this.mapCode) return 'china'
       return this.region ? `${this.mapCode}|${this.region}` : this.mapCode
     },
-    // 卡片所属分类：直接用地图 projectList 的 projectColor（蓝色=无补贴、绿色=已补贴），
+    // 卡片所属分类：直接用地图 projectList 的 projectColor（'1'=无补贴/蓝、'2'=已补贴/绿），
     activePointCategory() {
       const raw = (this.activePoint && this.activePoint.raw) || {}
       return pointCategory(classifyProjectColor(raw.projectColor, raw))
@@ -952,7 +952,7 @@ export default {
       }
     },
     // 更多>> / 详情>>：把地图 projectList 的 projectColor 连同详情数据交给父组件，
-    // 目标详情页据此做项目分类（蓝色=无补贴、绿色=已补贴），不再用旧字段分类
+    // 目标详情页据此做项目分类（'1'=无补贴/蓝、'2'=已补贴/绿），不再用旧字段分类
     handlePointMore() {
       const raw = this.activePoint.raw
       const detail = this.pointDetail || {}

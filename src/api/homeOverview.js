@@ -59,7 +59,7 @@ export function queryRegionRanking(data) {
 // 地图展示：POST /largeScreen/mapDisplay
 // 入参 { industry, startMonth, endMonth, provinceName, status }
 // data：全国→省份数组；省份下钻→地市数组（name 为地市名），兼容单对象/cityPriceList
-// projectList 以 projectColor 分类：蓝色=无补贴、绿色=有补贴；缺失时 natProject=1 兜底
+// projectList 以 projectColor 分类：'1'=无补贴（蓝）、'2'=已补贴（绿）；缺失时 natProject=1 兜底
 export function queryMapDisplay(data) {
   return postRequest('/largeScreen/mapDisplay', data)
 }

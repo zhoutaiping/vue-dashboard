@@ -78,7 +78,7 @@ export const POINT_FIELD_MAP = {
   category: 'category'
 }
 
-// projectColor：蓝色=无补贴、绿色=有补贴
+// projectColor：字符串 '1'=无补贴（蓝）、'2'=已补贴（绿）
 export const POINT_CATEGORIES = [
   { id: 'noSubsidy', name: '无补贴', color: '#0088ff' },
   { id: 'subsidy', name: '已补贴', color: '#2fc25b' }
@@ -88,8 +88,10 @@ export function pointCategory(key) {
   return POINT_CATEGORIES.find(c => c.id === key || c.name === key) || POINT_CATEGORIES[0]
 }
 
-// 后端枚举/文案变更只改这张表
+// 后端枚举/文案变更只改这张表：新接口 '1'/'2'，旧版颜色文案保留兜底
 export const PROJECT_COLOR_MAP = {
+  '1': 'noSubsidy',
+  '2': 'subsidy',
   '蓝色': 'noSubsidy',
   blue: 'noSubsidy',
   '#0088ff': 'noSubsidy',

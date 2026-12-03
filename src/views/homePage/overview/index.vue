@@ -510,7 +510,7 @@ export default {
     layerOptions() {
       return CATEGORIES.map(c => ({ key: c.id, label: c.name, color: c.color }))
     },
-    // 分类以接口 projectColor 为准：蓝色=无补贴、绿色=已补贴，只保留两类
+    // 分类以接口 projectColor 为准：'1'=无补贴（蓝）、'2'=已补贴（绿），只保留两类
     points() {
       const list = []
       this.provinceGroups.forEach(group => {
